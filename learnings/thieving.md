@@ -168,6 +168,16 @@ const man = ctx.sdk.getState()?.nearbyNpcs.find(n => /^man$/i.test(n.name));
 - ~70% success rate at higher levels
 - Kebab sustain works well (bought 14, ate ~28 including starting food)
 
+## Pickpocketing Farmers (Level 10+, Best GP)
+
+**Location:** (3167, 3283) — near crop patches west of Draynor
+**GP per pick:** 9gp (3x better than men)
+**Stun duration:** ~4.8 seconds (8 game ticks)
+
+Farmers are the best F2P pickpocket target for money. Switch from men at level 10.
+
+Script: `bun scripts/thieving-gp/script.ts botname` (has zone switching: men until 10, then farmers)
+
 ## Why Thieving for Money?
 
 Thieving requires no tools or equipment - making it ideal for:

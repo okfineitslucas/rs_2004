@@ -133,6 +133,31 @@ for (let i = 0; i < 15; i++) {
 
 Kebabs cost 1gp and heal 1-19 HP (random). Good cheap food for training.
 
+## CRITICAL: driveDialog Default Behavior
+
+`driveDialog()` (in `sdk/quest-helpers.ts`) defaults to **option 0** when no choice regex matches. In many OSRS dialogs, **option 0 is the negative/dismissive response** ("No", "Never mind", etc.).
+
+**Always include affirmative fallback patterns** in your choices array:
+```typescript
+// BAD — if "head wizard" doesn't match, defaults to option 0 ("No")
+await talkToNpcWithChoices(bot, sdk, /sedridor/i, [
+    /head wizard/i,
+]);
+
+// GOOD — affirmative patterns catch "Yes, certainly." etc.
+await talkToNpcWithChoices(bot, sdk, /sedridor/i, [
+    /head wizard|sent me/i,
+    /yes|sure|certainly|of course|no problem|i will/i,
+]);
+```
+
+**Debug tip:** Log the dialog transcript to see what options were presented:
+```typescript
+const result = await talkToNpcWithChoices(bot, sdk, /npc/i, choices);
+const chosen = result.transcript.filter(t => t.selectedOption).map(t => t.selectedOption);
+log(`Dialog choices: ${chosen.join(' | ')}`);
+```
+
 ## Detecting Stuck in Dialog
 
 If your script makes no progress, check for stuck dialogs:

@@ -95,3 +95,50 @@ Since general stores are unreliable for selling, consider:
 | Fishing shrimp | Variable | Fishing 1+, net |
 
 Combat drops (bones, hides) are only valuable if you can find a specialized buyer or player to trade with.
+
+## Lowe's Archery Emporium (Varrock)
+
+**Location:** (3233, 3421) — east side of Varrock square
+
+| Item | Stock | Price |
+|------|-------|-------|
+| Bronze arrow | 2000 | 1gp |
+| Iron arrow | 1500 | 3gp |
+| Steel arrow | 1000 | 12gp |
+| Bolt | 1500 | 3gp |
+| Shortbow | 4 | 50gp |
+| Longbow | 4 | 80gp |
+| Oak shortbow | 2 | 100gp |
+| Oak longbow | 2 | 160gp |
+| Crossbow | 2 | 70gp |
+
+**Trade option is opIndex 3** (not 1). Use `optionsWithIndex` to find the correct index.
+
+## High-Level Shop API (BotActions)
+
+```typescript
+// Full buy/sell cycle using high-level methods
+await bot.openShop(/shopkeeper/i);   // Walks to NPC, opens shop
+await bot.sellToShop(/cowhide/i, 5); // Sell 5 cowhides
+await bot.buyFromShop(/iron scimitar/i, 1); // Buy 1 iron scimitar
+await bot.closeShop();               // Close shop interface
+```
+
+## More Shop Locations
+
+| Shop | Location | Coordinates | Key Items |
+|------|----------|-------------|-----------|
+| Zeke's Scimitar Shop | Al Kharid | (3287, 3186) | Iron scimitar (112gp) |
+| Dommik's Crafting | Al Kharid | (3321, 3179) | Needle (1gp), Thread (4gp) |
+| Tanner (Ellis) | Al Kharid | (3274, 3192) | Dialog-based, not Trade! Talk to tan hides |
+| Aubury's Rune Shop | Varrock | (3253, 3401) | Runes, also Teleport to essence mine |
+| Al Kharid Gen Store | Al Kharid | (3315, 3178) | Basic supplies |
+
+**Note:** Ellis the tanner uses Talk-to dialog, NOT a Trade interface. Choose "tan" options in the dialog.
+
+## Shop Interaction Tips
+
+- Trade option index varies by NPC — always use `optionsWithIndex.find(o => /trade/i.test(o.text))` to get the correct `opIndex`
+- `sendShopBuy(slot, qty)` — buying qty 10 buys 10 items per call
+- Wait for shop to open with a polling loop (check `sdk.getState().shop?.isOpen`)
+- Some NPCs (kebab seller Karim, tanner Ellis) use dialog instead of shop interface — Talk-to, then click through dialog options

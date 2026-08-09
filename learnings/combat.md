@@ -55,10 +55,17 @@ const isAttacking = state.player?.animId !== -1;
 
 | Location | Coordinates | Targets | Notes |
 |----------|-------------|---------|-------|
+| **Draynor dark wizards** | ~(3220, 3220) | Dark Wizard (L7) | **BEST XP** — 250-340k XP/hr at 10x. Right next to bank. Drops: wizard hat, runes, staff. BRING FOOD. |
 | Lumbridge cows | (3253, 3290) | Cows | Safe, good for all levels. Gate at (3253, 3270) |
 | Lumbridge goblins | (3240, 3220) | Goblins, rats | Mixed enemies |
 | Lumbridge chickens | (3237, 3295) | Chickens | Very safe, feathers drop |
 | Al Kharid warriors | (3293, 3175) | Warriors (lvl 9) | Faster XP, kebabs nearby for food, can hit hard via multicombat vs low combat levels. |
+
+## FOOD BEFORE COMBAT — NO EXCEPTIONS
+Died in Session 2 fighting dark wizards without food. Lost wizard hat. Always have 10+ food before extended combat. Use `--eat --restock=shrimp --bank=draynor` flags on combat_grind.ts.
+
+## --loot-all Flag
+`combat_grind.ts --loot-all` picks up ALL ground items, not just pattern-matched ones. Catches novel drops (staffs, rare runes, wizard hats) that specific patterns miss. Works with banking — depositAll dumps everything.
 
 ## Cow Field Details (Proven from 200+ kills)
 
@@ -200,3 +207,45 @@ console.log(`Training ${stat} (lowest)`);
 ```
 
 This pattern enabled balanced 60+ in all melee stats.
+
+## Magic Combat
+
+```typescript
+// Cast spell on NPC (spell IDs from interface)
+const result = await bot.castSpellOnNpc(target, 1152); // Wind Strike
+// Spell IDs: Wind Strike=1152, Water Strike=1154, Earth Strike=1156
+
+// Check result
+if (!result.success && result.reason === 'no_runes') {
+    log('Out of runes!');
+}
+```
+
+Requires runes in inventory. Check `sdk.getSkill('Magic')` for level.
+
+## Ranged Combat
+
+Equip shortbow + bronze arrows. Use combat style 0 (Accurate) or 1 (Rapid).
+Lowe's Archery Emporium at (3233, 3421) sells bows and arrows.
+
+## NPC Combat State (Advanced)
+
+```typescript
+// Check if NPC is already in combat
+npc.combatCycle  // 0 = idle, >0 = in combat
+npc.maxHp        // Max hitpoints
+npc.hp           // Current hitpoints
+npc.targetIndex  // Who they're fighting (-1 = nobody)
+
+// Player combat state
+state.player?.combat?.inCombat  // true/false
+```
+
+## Weapon Upgrade Strategy (from Combat Trainer)
+
+At low level with no gear:
+1. Kill cows, collect cowhides (~50)
+2. Sell hides at general store → ~130gp
+3. Pay Al Kharid gate toll (10gp)
+4. Buy iron scimitar from Zeke's (112gp) at (3287, 3186)
+5. Return to cow field with iron scimitar → much faster kills

@@ -81,7 +81,7 @@ await new Promise(r => setTimeout(r, 500));
 | Bank | Coordinates | Notes |
 |------|-------------|-------|
 | Varrock West | (3185, 3436) | Close to GE |
-| Draynor | (3092, 3243) | Ground floor |
+| Draynor | (3092, 3245) | Ground floor |
 | Al Kharid | (3269, 3167) | Requires toll or quest |
 ... others
 
@@ -108,6 +108,59 @@ async function bankTrip(ctx, itemPattern, bankCoords, returnCoords) {
 }
 ```
 
+
+## SDK Banking Quirks
+
+- **`state.bankOpen` is undefined** — don't use `waitForCondition(s => s.bankOpen)`. Bank opens as a modal interface (id 5292). Use `bot.openBank()` instead of raw SDK calls.
+- **`state.bank.items` NOW WORKS** — Fixed in Session 3. `openBank()` now waits for `bank.items.length > 0` after interface opens. Bank contents fully readable.
+- **`bot.withdrawItemByName(pattern, amount)`** — Finds item by name in bank, withdraws from correct slot. Works reliably. NOTE: `bot.withdrawItem(slot, qty)` takes a SLOT NUMBER, not a regex! Use `withdrawItemByName` for name-based withdrawals.
+- **Bank CLI (`bank.ts`) requires being at the bank** — `bot.openBank()` finds nearby booth/banker, so you must walk there first. The script won't walk for you.
+- **`sendBankDeposit` with stacked items** — depositing quantity > 1 from a stack may only deposit 1. Use `bot.depositItem(pattern, -1)` (high-level) which handles this correctly.
+- **`bot.openBank()`** — finds nearest banker NPC or booth, walks to it, interacts, waits for bank modal AND item data to populate. Most reliable method.
+
+## Bank Helpers (sdk/bank-helpers.ts)
+
+Shared utilities for mid-script bank runs:
+
+```typescript
+import { bankRun, findNearestBank } from '../sdk/bank-helpers';
+
+// THE banking pattern: depositAll + withdraw fixed amount
+await bankRun(ctx, {
+  bank: 'draynor',
+  depositAll: true,                              // Dump EVERYTHING first
+  withdraw: [{ name: /shrimp/i, amount: 10 }],  // Restock fixed amount (leaves 18 slots for loot)
+});
+
+// Selective deposit (less common):
+await bankRun(ctx, {
+  bank: 'draynor',
+  deposit: [/rune/i, /bone/i],                  // Only deposit matching items
+  withdraw: [{ name: /shrimp/i, amount: 10 }],
+});
+
+// Available banks: draynor, varrock-west, varrock-east, al-kharid, falador-east, falador-west
+const nearest = findNearestBank(ctx);  // { name, coord, distance }
+```
+
+## Withdrawal Amount Mapping
+Webclient only supports exact amounts: **1, 5, 10, all(-1)**. Other amounts get mapped:
+- 2-4 → withdraws 5
+- 6-9 → withdraws 10
+- \>10 → withdraws all
+- Use `amount: 10` for "some" and `amount: -1` for "all". Don't use arbitrary numbers.
+
+## Bank CLI (scripts/utility/bank.ts)
+
+```bash
+bun scripts/utility/bank.ts <bot> list              # List all items
+bun scripts/utility/bank.ts <bot> scan              # List + auto-update bank.md
+bun scripts/utility/bank.ts <bot> search "rune"     # Search
+bun scripts/utility/bank.ts <bot> withdraw "net" 1  # Withdraw by name
+bun scripts/utility/bank.ts <bot> deposit "rune"    # Deposit matching items
+bun scripts/utility/bank.ts <bot> deposit-all       # Deposit everything
+bun scripts/utility/bank.ts <bot> swap "axe" "net"  # Clear inv + withdraw listed
+```
 
 ### Key Learnings from Cowhide Banking
 1. **Gate exit threshold**: Use `z < 3268` not `z < 3265` for cow field
