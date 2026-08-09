@@ -1505,6 +1505,9 @@ export class Client extends GameShell {
         if (amount === 5) optionIndex = 2;
         else if (amount === 10) optionIndex = 3;
         else if (amount === -1 || amount >= 2147483647) optionIndex = 4; // All
+        else if (amount > 10) optionIndex = 4; // Large amounts → withdraw all
+        else if (amount > 5) optionIndex = 3;  // 6-9 → withdraw 10
+        else if (amount > 1) optionIndex = 2;  // 2-4 → withdraw 5
 
         const opcodes = [
             ClientProt.INV_BUTTON1,

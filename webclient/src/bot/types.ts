@@ -269,6 +269,8 @@ export interface BotState {
     modalOpen: boolean;
     /** The ID of the modal interface (-1 if none) */
     modalInterface: number;
+    /** Raw player variables (varps) - quest states, prayer flags, special attack, etc. */
+    varps: number[];
 }
 
 // Extended world state interface for agent (includes extra debug info)

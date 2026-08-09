@@ -84,7 +84,8 @@ export class BotStateCollector implements ScanProvider {
             dialog: this.collectDialogState(),
             interface: this.collectInterfaceState(),
             modalOpen: (c.viewportInterfaceId ?? -1) !== -1,
-            modalInterface: c.viewportInterfaceId ?? -1
+            modalInterface: c.viewportInterfaceId ?? -1,
+            varps: c.varps ? Array.from(c.varps) : []
         };
     }
 

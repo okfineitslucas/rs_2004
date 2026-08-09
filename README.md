@@ -35,8 +35,8 @@ claude "start a new bot with name: {username}"
 Manually:
 ```sh
 bun install
-bun scripts/create-bot.ts {username}
-bun bots/{username}/script.ts 
+bun scripts/utility/create-bot.ts {username}
+bun bots/{username}/script.ts
 ```
 
 Chat is off by default to prevent scamming and prompt injection attacks, but you can opt in  with `SHOW_CHAT=true` in the bot.env file

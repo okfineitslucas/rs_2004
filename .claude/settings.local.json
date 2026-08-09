@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bun scripts/create-bot.ts:*)",
+      "mcp__rs-agent__execute_code",
+      "Bash(bun scripts/utility/drop_trade.ts:*)",
+      "Bash(bun scripts/skilling/rune_essence.ts:*)",
+      "Bash(bun scripts/quests/rune_mysteries.ts:*)",
+      "mcp__rs-agent__disconnect_bot",
+      "Bash(find:*)",
+      "Bash(ls:*)",
+      "Bash(bun scripts/skilling/combat_cows.ts:*)"
+    ]
+  },
+  "enabledMcpjsonServers": [
+    "rs-agent"
+  ],
+  "enableAllProjectMcpServers": true
+}
