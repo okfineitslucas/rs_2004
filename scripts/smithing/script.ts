@@ -17,8 +17,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 
 // Locations
 const LUMBRIDGE_SHOP = { x: 3211, z: 3247 };
@@ -624,98 +622,86 @@ async function equipPickaxe(ctx: ScriptContext): Promise<boolean> {
 }
 
 // Main script
-async function main() {
-    const username = `sm${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+await runScript(async (ctx) => {
+    const { log } = ctx;
 
-    try {
-        await runScript(async (ctx) => {
-            const { log } = ctx;
+    log('=== Smithing Training Script v2 ===');
 
-            log('=== Smithing Training Script v2 ===');
+    const startStats = getSmithingStats(ctx);
+    log(`Starting Smithing: Level ${startStats.level} (${startStats.xp} XP)`);
 
-            const startStats = getSmithingStats(ctx);
-            log(`Starting Smithing: Level ${startStats.level} (${startStats.xp} XP)`);
+    // Equip pickaxe first
+    await equipPickaxe(ctx);
 
-            // Equip pickaxe first
-            await equipPickaxe(ctx);
-
-            // Check for hammer (needed for smithing at anvil)
-            let hammer = ctx.sdk.findInventoryItem(/hammer/i);
-            if (!hammer) {
-                log('No hammer - will only be able to smelt bars');
-                // Smelting still gives XP, so we can train without a hammer
-            }
-
-            // Main loop
-            let iterations = 0;
-            while (iterations < 20) {  // Safety limit
-                iterations++;
-                const stats = getSmithingStats(ctx);
-
-                if (stats.level >= 10) {
-                    log(`Goal achieved! Smithing level ${stats.level}`);
-                    break;
-                }
-
-                log(`\n=== Iteration ${iterations}: Smithing Level ${stats.level} (${stats.xp} XP) ===`);
-
-                // Step 1: Get coins if we don't have enough (for toll)
-                if (getCoins(ctx) < 10 && !isInsideAlKharid(ctx)) {
-                    await getCoinsFromShop(ctx);
-                }
-
-                // Step 2: Mine ore if we don't have enough
-                const ore = countOre(ctx);
-                log(`Inventory: ${ore.copper} copper, ${ore.tin} tin, ${ore.bronzeBars} bars`);
-
-                const pairs = Math.min(ore.copper, ore.tin);
-                if (pairs < 5) {
-                    await walkToMine(ctx);
-                    await mineOre(ctx, 8);  // Mine 8 pairs
-                }
-
-                // Step 3: Travel to Al-Kharid for smelting
-                if (!isInsideAlKharid(ctx)) {
-                    const entered = await enterAlKharid(ctx);
-                    if (!entered) {
-                        log('Failed to enter Al Kharid, retrying...');
-                        continue;
-                    }
-                }
-
-                // Step 4: Smelt bars
-                const oreAfterMining = countOre(ctx);
-                const pairsToSmelt = Math.min(oreAfterMining.copper, oreAfterMining.tin);
-                if (pairsToSmelt > 0) {
-                    log(`Smelting ${pairsToSmelt} bronze bars...`);
-                    const smelted = await smeltBars(ctx);
-                    log(`Smelted ${smelted} bars`);
-                }
-
-                // Step 5: Smith items (if we have a hammer)
-                hammer = ctx.sdk.findInventoryItem(/hammer/i);
-                const barsCount = countOre(ctx);
-                if (hammer && barsCount.bronzeBars > 0) {
-                    log(`Smithing with ${barsCount.bronzeBars} bars...`);
-                    const smithed = await smithItems(ctx);
-                    log(`Smithed ${smithed} items`);
-                }
-
-                // Drop smithed items to make inventory space
-                await dropItems(ctx, /bronze (dagger|sword|axe|mace|med helm|bolts)/i);
-            }
-
-            const endStats = getSmithingStats(ctx);
-            log(`\n=== Complete: Level ${endStats.level} (${endStats.xp} XP) ===`);
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 15 * 60 * 1000,  // 15 minutes
-        });
-    } finally {
-        await session.cleanup();
+    // Check for hammer (needed for smithing at anvil)
+    let hammer = ctx.sdk.findInventoryItem(/hammer/i);
+    if (!hammer) {
+        log('No hammer - will only be able to smelt bars');
+        // Smelting still gives XP, so we can train without a hammer
     }
-}
 
-main().catch(console.error);
+    // Main loop
+    let iterations = 0;
+    while (iterations < 20) {  // Safety limit
+        iterations++;
+        const stats = getSmithingStats(ctx);
+
+        if (stats.level >= 10) {
+            log(`Goal achieved! Smithing level ${stats.level}`);
+            break;
+        }
+
+        log(`\n=== Iteration ${iterations}: Smithing Level ${stats.level} (${stats.xp} XP) ===`);
+
+        // Step 1: Get coins if we don't have enough (for toll)
+        if (getCoins(ctx) < 10 && !isInsideAlKharid(ctx)) {
+            await getCoinsFromShop(ctx);
+        }
+
+        // Step 2: Mine ore if we don't have enough
+        const ore = countOre(ctx);
+        log(`Inventory: ${ore.copper} copper, ${ore.tin} tin, ${ore.bronzeBars} bars`);
+
+        const pairs = Math.min(ore.copper, ore.tin);
+        if (pairs < 5) {
+            await walkToMine(ctx);
+            await mineOre(ctx, 8);  // Mine 8 pairs
+        }
+
+        // Step 3: Travel to Al-Kharid for smelting
+        if (!isInsideAlKharid(ctx)) {
+            const entered = await enterAlKharid(ctx);
+            if (!entered) {
+                log('Failed to enter Al Kharid, retrying...');
+                continue;
+            }
+        }
+
+        // Step 4: Smelt bars
+        const oreAfterMining = countOre(ctx);
+        const pairsToSmelt = Math.min(oreAfterMining.copper, oreAfterMining.tin);
+        if (pairsToSmelt > 0) {
+            log(`Smelting ${pairsToSmelt} bronze bars...`);
+            const smelted = await smeltBars(ctx);
+            log(`Smelted ${smelted} bars`);
+        }
+
+        // Step 5: Smith items (if we have a hammer)
+        hammer = ctx.sdk.findInventoryItem(/hammer/i);
+        const barsCount = countOre(ctx);
+        if (hammer && barsCount.bronzeBars > 0) {
+            log(`Smithing with ${barsCount.bronzeBars} bars...`);
+            const smithed = await smithItems(ctx);
+            log(`Smithed ${smithed} items`);
+        }
+
+        // Drop smithed items to make inventory space
+        await dropItems(ctx, /bronze (dagger|sword|axe|mace|med helm|bolts)/i);
+    }
+
+    const endStats = getSmithingStats(ctx);
+    log(`\n=== Complete: Level ${endStats.level} (${endStats.xp} XP) ===`);
+}, {
+    timeout: 15 * 60 * 1000,  // 15 minutes
+    onDisconnect: 'wait',
+});

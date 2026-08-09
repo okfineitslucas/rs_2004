@@ -11,8 +11,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc, NearbyLoc, InventoryItem } from '../../sdk/types';
 
 // Al-Kharid locations
@@ -645,45 +643,30 @@ async function mainLoop(ctx: ScriptContext, stats: Stats): Promise<void> {
     }
 }
 
-async function main() {
-    // Create fresh account
-    const username = `FS${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.FISHER_COOK_AT_DRAYNOR);
-
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+await runScript(async (ctx) => {
+    const stats: Stats = {
+        fishCaught: 0,
+        fishCooked: 0,
+        fishBanked: 0,
+        cycles: 0,
+        startFishingXp: getFishingXp(ctx),
+        startCookingXp: getCookingXp(ctx),
+        startTime: Date.now(),
+        lastProgressTime: Date.now(),
+    };
 
     try {
-        await runScript(async (ctx) => {
-            const stats: Stats = {
-                fishCaught: 0,
-                fishCooked: 0,
-                fishBanked: 0,
-                cycles: 0,
-                startFishingXp: getFishingXp(ctx),
-                startCookingXp: getCookingXp(ctx),
-                startTime: Date.now(),
-                lastProgressTime: Date.now(),
-            };
-
-            try {
-                await mainLoop(ctx, stats);
-            } catch (e) {
-                if (e instanceof Error) {
-                    ctx.error(`Script aborted: ${e.message}`);
-                } else {
-                    throw e;
-                }
-            } finally {
-                logFinalStats(ctx, stats);
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 10 * 60 * 1000,
-        });
+        await mainLoop(ctx, stats);
+    } catch (e) {
+        if (e instanceof Error) {
+            ctx.error(`Script aborted: ${e.message}`);
+        } else {
+            throw e;
+        }
     } finally {
-        await session.cleanup();
+        logFinalStats(ctx, stats);
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 10 * 60 * 1000,
+    onDisconnect: 'wait',
+});

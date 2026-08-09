@@ -15,8 +15,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc } from '../../sdk/types';
 
 // Chicken coop is east of Lumbridge castle, near the farm
@@ -300,32 +298,20 @@ async function prayerTrainingLoop(ctx: ScriptContext): Promise<void> {
     }
 }
 
-async function main() {
-    const username = `pr${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
+await runScript(async (ctx) => {
     try {
-        await runScript(async (ctx) => {
-            try {
-                await prayerTrainingLoop(ctx);
-            } finally {
-                // Log final stats
-                const state = ctx.sdk.getState();
-                if (state) {
-                    const prayer = state.skills.find(s => s.name === 'Prayer');
-                    ctx.log('=== Final Results ===');
-                    ctx.log(`Prayer: Level ${prayer?.baseLevel ?? '?'} (${prayer?.experience ?? '?'} XP)`);
-                    ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
-                }
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 3 * 60 * 1000,  // 3 minutes for testing
-        });
+        await prayerTrainingLoop(ctx);
     } finally {
-        await session.cleanup();
+        // Log final stats
+        const state = ctx.sdk.getState();
+        if (state) {
+            const prayer = state.skills.find(s => s.name === 'Prayer');
+            ctx.log('=== Final Results ===');
+            ctx.log(`Prayer: Level ${prayer?.baseLevel ?? '?'} (${prayer?.experience ?? '?'} XP)`);
+            ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
+        }
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 3 * 60 * 1000,  // 3 minutes for testing
+    onDisconnect: 'wait',
+});

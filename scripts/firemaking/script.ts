@@ -16,8 +16,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyLoc, InventoryItem } from '../../sdk/types';
 
 // Lumbridge tree locations (near castle)
@@ -272,43 +270,28 @@ async function mainLoop(ctx: ScriptContext, stats: Stats): Promise<void> {
 }
 
 // Main entry point
-async function main() {
-    // Create fresh account
-    const username = `FM${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+await runScript(async (ctx) => {
+    const stats: Stats = {
+        logsCut: 0,
+        logsBurned: 0,
+        startFiremakingXp: getFiremakingXp(ctx),
+        startWoodcuttingXp: getWoodcuttingXp(ctx),
+        startTime: Date.now(),
+        lastProgressTime: Date.now(),
+    };
 
     try {
-        await runScript(async (ctx) => {
-            const stats: Stats = {
-                logsCut: 0,
-                logsBurned: 0,
-                startFiremakingXp: getFiremakingXp(ctx),
-                startWoodcuttingXp: getWoodcuttingXp(ctx),
-                startTime: Date.now(),
-                lastProgressTime: Date.now(),
-            };
-
-            try {
-                await mainLoop(ctx, stats);
-            } catch (e) {
-                if (e instanceof Error) {
-                    ctx.error(`Script aborted: ${e.message}`);
-                } else {
-                    throw e;
-                }
-            } finally {
-                logFinalStats(ctx, stats);
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 10 * 60 * 1000,
-        });
+        await mainLoop(ctx, stats);
+    } catch (e) {
+        if (e instanceof Error) {
+            ctx.error(`Script aborted: ${e.message}`);
+        } else {
+            throw e;
+        }
     } finally {
-        await session.cleanup();
+        logFinalStats(ctx, stats);
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 10 * 60 * 1000,
+    onDisconnect: 'wait',
+});

@@ -12,8 +12,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc } from '../../sdk/types';
 
 // Combat style indices for swords (4 styles: Stab, Lunge, Slash, Block)
@@ -749,47 +747,32 @@ function logStats(ctx: ScriptContext, stats: CombatStats): void {
     ctx.log(`Weapon: ${stats.weaponUpgraded ? 'IRON SCIMITAR!' : 'Bronze Sword'}`);
 }
 
-async function main() {
-    // Create fresh account
-    const username = `CT${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
+await runScript(async (ctx) => {
     try {
-        await runScript(async (ctx) => {
-            try {
-                await combatTrainingLoop(ctx);
-            } finally {
-                // Log final stats
-                const state = ctx.sdk.getState();
-                if (state) {
-                    const skills = state.skills;
-                    const atk = skills.find(s => s.name === 'Attack');
-                    const str = skills.find(s => s.name === 'Strength');
-                    const def = skills.find(s => s.name === 'Defence');
-                    const hp = skills.find(s => s.name === 'Hitpoints');
-                    const scimitar = ctx.sdk.findInventoryItem(/iron scimitar/i) ||
-                                    state.equipment?.find(e => /iron scimitar/i.test(e.name));
-
-                    ctx.log('=== Final Results ===');
-                    ctx.log(`Combat Level: ${state.player?.combatLevel ?? '?'}`);
-                    ctx.log(`Attack: Level ${atk?.baseLevel} (${atk?.experience} XP)`);
-                    ctx.log(`Strength: Level ${str?.baseLevel} (${str?.experience} XP)`);
-                    ctx.log(`Defence: Level ${def?.baseLevel} (${def?.experience} XP)`);
-                    ctx.log(`Hitpoints: Level ${hp?.baseLevel} (${hp?.experience} XP)`);
-                    ctx.log(`Iron Scimitar: ${scimitar ? 'YES!' : 'No'}`);
-                    ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
-                }
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 30 * 60 * 1000,
-        });
+        await combatTrainingLoop(ctx);
     } finally {
-        await session.cleanup();
-    }
-}
+        // Log final stats
+        const state = ctx.sdk.getState();
+        if (state) {
+            const skills = state.skills;
+            const atk = skills.find(s => s.name === 'Attack');
+            const str = skills.find(s => s.name === 'Strength');
+            const def = skills.find(s => s.name === 'Defence');
+            const hp = skills.find(s => s.name === 'Hitpoints');
+            const scimitar = ctx.sdk.findInventoryItem(/iron scimitar/i) ||
+                            state.equipment?.find(e => /iron scimitar/i.test(e.name));
 
-main().catch(console.error);
+            ctx.log('=== Final Results ===');
+            ctx.log(`Combat Level: ${state.player?.combatLevel ?? '?'}`);
+            ctx.log(`Attack: Level ${atk?.baseLevel} (${atk?.experience} XP)`);
+            ctx.log(`Strength: Level ${str?.baseLevel} (${str?.experience} XP)`);
+            ctx.log(`Defence: Level ${def?.baseLevel} (${def?.experience} XP)`);
+            ctx.log(`Hitpoints: Level ${hp?.baseLevel} (${hp?.experience} XP)`);
+            ctx.log(`Iron Scimitar: ${scimitar ? 'YES!' : 'No'}`);
+            ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
+        }
+    }
+}, {
+    timeout: 30 * 60 * 1000,
+    onDisconnect: 'wait',
+});

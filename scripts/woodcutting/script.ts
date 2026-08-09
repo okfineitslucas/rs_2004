@@ -3,24 +3,24 @@
  *
  * Goal: Train Woodcutting to level 10+ starting from a fresh Lumbridge spawn.
  *
+ * Usage: bun scripts/woodcutting/script.ts <botname> [--target=N]
+ *
  * Strategy:
  * 1. Walk to Bob's Axes in Lumbridge
  * 2. Buy a bronze axe (16gp - fresh accounts have 25gp)
  * 3. Walk to trees near Lumbridge
- * 4. Chop trees until level 10
+ * 4. Chop trees until target level
  * 5. Drop logs when inventory fills
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 
 // Locations
 const BOBS_AXES = { x: 3230, z: 3203 };
 const LUMBRIDGE_TREES = { x: 3200, z: 3230 }; // Trees west of Lumbridge castle
 
 // Configuration
-const TARGET_LEVEL = 10;
+const TARGET_LEVEL = parseInt(process.argv.find(a => a.startsWith('--target='))?.split('=')[1] ?? '10');
 const BRONZE_AXE_COST = 16;
 
 function getWoodcuttingLevel(ctx: ScriptContext): number {
@@ -214,61 +214,45 @@ async function chopTrees(ctx: ScriptContext): Promise<void> {
 }
 
 // Main script
-async function main() {
-    // Create fresh account
-    const username = `wc${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
+await runScript(async (ctx) => {
+    const { log } = ctx;
 
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+    log('=== Woodcutting Trainer ===');
+    log(`Goal: Level ${TARGET_LEVEL}`);
 
-    try {
-        await runScript(async (ctx) => {
-            const { log } = ctx;
+    // Wait for state to initialize
+    await new Promise(r => setTimeout(r, 2000));
 
-            log('=== Woodcutting Trainer ===');
-            log(`Goal: Level ${TARGET_LEVEL}`);
-
-            // Wait for state to initialize
-            await new Promise(r => setTimeout(r, 2000));
-
-            const state = ctx.sdk.getState();
-            if (!state?.player) {
-                ctx.error('No player state');
-                return;
-            }
-
-            log(`Starting at (${state.player.worldX}, ${state.player.worldZ})`);
-            log(`Current Woodcutting level: ${getWoodcuttingLevel(ctx)}`);
-
-            // Dismiss any startup dialogs
-            await ctx.bot.dismissBlockingUI();
-
-            // Step 1: Get an axe if we don't have one
-            if (!hasAxe(ctx)) {
-                log('No axe found, buying from Bob...');
-                const gotAxe = await buyAxeFromBob(ctx);
-                if (!gotAxe) {
-                    ctx.error('Failed to acquire axe, cannot continue');
-                    return;
-                }
-            } else {
-                log('Already have an axe!');
-            }
-
-            // Step 2: Chop trees until target level
-            log('Starting woodcutting training...');
-            await chopTrees(ctx);
-
-            log('=== Script Complete ===');
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 10 * 60 * 1000,  // 10 minutes
-        });
-    } finally {
-        await session.cleanup();
-
+    const state = ctx.sdk.getState();
+    if (!state?.player) {
+        ctx.error('No player state');
+        return;
     }
-}
 
-main().catch(console.error);
+    log(`Starting at (${state.player.worldX}, ${state.player.worldZ})`);
+    log(`Current Woodcutting level: ${getWoodcuttingLevel(ctx)}`);
+
+    // Dismiss any startup dialogs
+    await ctx.bot.dismissBlockingUI();
+
+    // Step 1: Get an axe if we don't have one
+    if (!hasAxe(ctx)) {
+        log('No axe found, buying from Bob...');
+        const gotAxe = await buyAxeFromBob(ctx);
+        if (!gotAxe) {
+            ctx.error('Failed to acquire axe, cannot continue');
+            return;
+        }
+    } else {
+        log('Already have an axe!');
+    }
+
+    // Step 2: Chop trees until target level
+    log('Starting woodcutting training...');
+    await chopTrees(ctx);
+
+    log('=== Script Complete ===');
+}, {
+    timeout: 10 * 60 * 1000,  // 10 minutes
+    onDisconnect: 'wait',
+});

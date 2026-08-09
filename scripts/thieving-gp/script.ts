@@ -17,9 +17,15 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc } from '../../sdk/types';
+
+// CLI args
+const args = process.argv.slice(2);
+const durationArg = args.find(a => /^\d+m$/.test(a));
+const DURATION = durationArg ? parseInt(durationArg) * 60_000 : 5 * 60_000;
+const targetFlag = args.find(a => a.startsWith('--target='));
+const TARGET_GP = targetFlag ? parseInt(targetFlag.split('=')[1]!) : Infinity;
+const FORCE_MEN = args.includes('--men');
 
 // Thieving stats tracking
 interface ThievingStats {
@@ -316,6 +322,8 @@ async function buyKebabs(ctx: ScriptContext, quantity: number = 5): Promise<bool
  * v10: Simple - Men then Farmers (proven reliable from v7)
  */
 function getBestZone(thievingLevel: number) {
+    // --men flag: force Lumbridge men (use when farmers don't spawn)
+    if (FORCE_MEN) return ZONES.lumbridge;
     // Level 10+: Farmers (9 GP) - proven in v7 with 339 GP
     if (thievingLevel >= ZONES.farmers.levelReq) {
         return ZONES.farmers;
@@ -503,9 +511,10 @@ async function thievingLoop(ctx: ScriptContext): Promise<void> {
         tollAttempted: false,
     };
 
-    ctx.log('=== Thieving GP Maximizer v11 Started ===');
+    ctx.log('=== Thieving GP Maximizer v12 Started ===');
     ctx.log(`Starting coins: ${stats.startCoins}`);
     ctx.log(`Starting thieving XP: ${stats.startThievingXp}`);
+    ctx.log(`Target: ${TARGET_GP === Infinity ? 'unlimited' : TARGET_GP + ' GP'} | Duration: ${DURATION / 60000}m`);
 
     // Main loop
     while (true) {
@@ -567,7 +576,6 @@ async function thievingLoop(ctx: ScriptContext): Promise<void> {
 
         if (!target) {
             // No targets nearby - walk TO the zone center (not random)
-            // This is where the target spawns, so walking there helps
             ctx.log(`No targets nearby - walking to ${bestZone === ZONES.farmers ? 'Farmer spawn' : 'zone'}...`);
             await ctx.bot.walkTo(bestZone.x, bestZone.z);
             continue;
@@ -575,6 +583,24 @@ async function thievingLoop(ctx: ScriptContext): Promise<void> {
 
         // Attempt pickpocket
         const result = await attemptPickpocket(ctx, target, stats);
+
+        // If error (can't reach), try opening nearby gates/doors
+        if (result === 'error') {
+            const gate = ctx.sdk.getState()?.nearbyLocs.find(
+                l => /gate/i.test(l.name) && l.options.some(o => /^open$/i.test(o))
+            );
+            if (gate) {
+                ctx.log(`Can't reach target - opening nearby ${gate.name}...`);
+                await ctx.bot.openDoor(/gate/i);
+                await new Promise(r => setTimeout(r, 1000));
+            }
+        }
+
+        // Check if we hit target GP
+        if (stats.coinsEarned >= TARGET_GP) {
+            ctx.log(`Target reached: ${stats.coinsEarned}/${TARGET_GP} GP!`);
+            break;
+        }
 
         // Log periodic stats every 10 attempts
         if (stats.pickpocketAttempts % 10 === 0 && stats.pickpocketAttempts > 0) {
@@ -605,35 +631,22 @@ function logStats(ctx: ScriptContext, stats: ThievingStats): void {
 }
 
 // Main script
-async function main() {
-    const username = `tg${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
+await runScript(async (ctx) => {
     try {
-        await runScript(async (ctx) => {
-            try {
-                await thievingLoop(ctx);
-            } finally {
-                // Log final stats
-                const state = ctx.sdk.getState();
-                if (state) {
-                    const startThievingXp = 0;  // We start at 0
-                    const thieving = state.skills.find(s => s.name === 'Thieving');
-                    const coins = ctx.sdk.findInventoryItem(/^coins$/i);
-
-                    ctx.log('=== Final Results ===');
-                    ctx.log(`Thieving: Level ${thieving?.baseLevel ?? 1} (${thieving?.experience ?? 0} XP)`);
-                    ctx.log(`Total coins in inventory: ${coins?.count ?? 0}`);
-                }
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 5 * 60 * 1000,  // 5 minutes
-        });
+        await thievingLoop(ctx);
     } finally {
-        await session.cleanup();
-    }
-}
+        // Log final stats
+        const state = ctx.sdk.getState();
+        if (state) {
+            const thieving = state.skills.find(s => s.name === 'Thieving');
+            const coins = ctx.sdk.findInventoryItem(/^coins$/i);
 
-main().catch(console.error);
+            ctx.log('=== Final Results ===');
+            ctx.log(`Thieving: Level ${thieving?.baseLevel ?? 1} (${thieving?.experience ?? 0} XP)`);
+            ctx.log(`Total coins in inventory: ${coins?.count ?? 0}`);
+        }
+    }
+}, {
+    timeout: DURATION + 60_000,
+    onDisconnect: 'wait',
+});

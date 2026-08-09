@@ -16,8 +16,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc } from '../../sdk/types';
 
 // Training location - Lumbridge chicken coop (inside)
@@ -427,33 +425,21 @@ async function rangedTrainingLoop(ctx: ScriptContext): Promise<void> {
     }
 }
 
-async function main() {
-    const username = `rg${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
+await runScript(async (ctx) => {
     try {
-        await runScript(async (ctx) => {
-            try {
-                await rangedTrainingLoop(ctx);
-            } finally {
-                // Log final stats
-                const state = ctx.sdk.getState();
-                if (state) {
-                    const ranged = state.skills.find(s => s.name === 'Ranged');
-                    ctx.log('=== Final Results ===');
-                    ctx.log(`Ranged: Level ${ranged?.baseLevel} (${ranged?.experience} XP)`);
-                    ctx.log(`Arrows remaining: ${countArrows(ctx)}`);
-                    ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
-                }
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 30 * 60 * 1000,  // 30 minutes
-        });
+        await rangedTrainingLoop(ctx);
     } finally {
-        await session.cleanup();
+        // Log final stats
+        const state = ctx.sdk.getState();
+        if (state) {
+            const ranged = state.skills.find(s => s.name === 'Ranged');
+            ctx.log('=== Final Results ===');
+            ctx.log(`Ranged: Level ${ranged?.baseLevel} (${ranged?.experience} XP)`);
+            ctx.log(`Arrows remaining: ${countArrows(ctx)}`);
+            ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
+        }
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 30 * 60 * 1000,  // 30 minutes
+    onDisconnect: 'wait',
+});

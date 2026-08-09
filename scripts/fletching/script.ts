@@ -3,6 +3,8 @@
  *
  * Goal: Train Fletching from level 1 to 10+ starting from Lumbridge spawn.
  *
+ * Usage: bun scripts/fletching/script.ts <botname> [--target=N]
+ *
  * Strategy:
  * 1. Pick up knife from ground spawn near Lumbridge castle (SE of castle)
  * 2. Chop trees for logs using bronze axe (included in preset)
@@ -17,15 +19,13 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 
 // Locations
 const KNIFE_SPAWN = { x: 3224, z: 3202 }; // SE of Lumbridge castle (actual spawn location)
 const LUMBRIDGE_TREES = { x: 3200, z: 3230 }; // Trees west of Lumbridge castle
 
 // Configuration
-const TARGET_LEVEL = 10;
+const TARGET_LEVEL = parseInt(process.argv.find(a => a.startsWith('--target='))?.split('=')[1] ?? '10');
 
 function getFletchingLevel(ctx: ScriptContext): number {
     return ctx.sdk.getState()?.skills.find(s => s.name === 'Fletching')?.baseLevel ?? 1;
@@ -265,67 +265,55 @@ async function chopAndFletch(ctx: ScriptContext): Promise<void> {
 }
 
 // Main script
-async function main() {
-    const username = `fl${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+await runScript(async (ctx) => {
+    const { log } = ctx;
 
-    try {
-        await runScript(async (ctx) => {
-            const { log } = ctx;
+    log('=== Fletching Trainer ===');
+    log(`Goal: Level ${TARGET_LEVEL}`);
 
-            log('=== Fletching Trainer ===');
-            log(`Goal: Level ${TARGET_LEVEL}`);
+    // Wait for state to initialize
+    await sleep(2000);
 
-            // Wait for state to initialize
-            await sleep(2000);
-
-            const state = ctx.sdk.getState();
-            if (!state?.player) {
-                ctx.error('No player state');
-                return;
-            }
-
-            log(`Starting at (${state.player.worldX}, ${state.player.worldZ})`);
-            log(`Current Fletching level: ${getFletchingLevel(ctx)}`);
-
-            // Dismiss any startup dialogs
-            await ctx.bot.dismissBlockingUI();
-
-            // Step 1: Get a knife
-            if (!hasKnife(ctx)) {
-                log('No knife found, acquiring one...');
-                const gotKnife = await acquireKnife(ctx);
-                if (!gotKnife) {
-                    ctx.error('Failed to acquire knife, cannot continue');
-                    return;
-                }
-            } else {
-                log('Already have a knife!');
-            }
-
-            // Verify we have an axe
-            if (!hasAxe(ctx)) {
-                ctx.error('No axe found! The preset should include a bronze axe.');
-                return;
-            }
-            log('Have axe - ready to chop trees');
-
-            // Step 2: Chop trees and fletch until target level
-            log('Starting fletching training...');
-            await chopAndFletch(ctx);
-
-            log('=== Script Complete ===');
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 10 * 60 * 1000,  // 10 minutes
-        });
-    } finally {
-        await session.cleanup();
+    const state = ctx.sdk.getState();
+    if (!state?.player) {
+        ctx.error('No player state');
+        return;
     }
-}
 
-main().catch(console.error);
+    log(`Starting at (${state.player.worldX}, ${state.player.worldZ})`);
+    log(`Current Fletching level: ${getFletchingLevel(ctx)}`);
+
+    // Dismiss any startup dialogs
+    await ctx.bot.dismissBlockingUI();
+
+    // Step 1: Get a knife
+    if (!hasKnife(ctx)) {
+        log('No knife found, acquiring one...');
+        const gotKnife = await acquireKnife(ctx);
+        if (!gotKnife) {
+            ctx.error('Failed to acquire knife, cannot continue');
+            return;
+        }
+    } else {
+        log('Already have a knife!');
+    }
+
+    // Verify we have an axe
+    if (!hasAxe(ctx)) {
+        ctx.error('No axe found! The preset should include a bronze axe.');
+        return;
+    }
+    log('Have axe - ready to chop trees');
+
+    // Step 2: Chop trees and fletch until target level
+    log('Starting fletching training...');
+    await chopAndFletch(ctx);
+
+    log('=== Script Complete ===');
+}, {
+    timeout: 10 * 60 * 1000,  // 10 minutes
+    onDisconnect: 'wait',
+});
 
 // Helper
 function sleep(ms: number): Promise<void> {

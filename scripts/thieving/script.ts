@@ -11,8 +11,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 
 // Get thieving stats
 function getThievingStats(ctx: ScriptContext): { level: number; xp: number } {
@@ -104,77 +102,62 @@ async function pickpocket(ctx: ScriptContext): Promise<boolean> {
 }
 
 // Main script
-async function main() {
-    // Create fresh account
-    const username = `th${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
+await runScript(async (ctx) => {
+    const { log } = ctx;
 
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+    log('=== Thieving Training Script v1 ===');
 
-    try {
-        await runScript(async (ctx) => {
-            const { log } = ctx;
+    const startStats = getThievingStats(ctx);
+    log(`Starting Thieving: Level ${startStats.level} (${startStats.xp} XP)`);
 
-            log('=== Thieving Training Script v1 ===');
+    let consecutiveFails = 0;
 
-            const startStats = getThievingStats(ctx);
-            log(`Starting Thieving: Level ${startStats.level} (${startStats.xp} XP)`);
+    while (true) {
+        const stats = getThievingStats(ctx);
 
-            let consecutiveFails = 0;
+        if (stats.level >= 10) {
+            log(`Goal achieved! Thieving level ${stats.level}`);
+            break;
+        }
 
-            while (true) {
-                const stats = getThievingStats(ctx);
+        // Dismiss any blocking dialogs
+        const state = ctx.sdk.getState();
+        if (state?.dialog.isOpen) {
+            await ctx.sdk.sendClickDialog(0);
+            await new Promise(r => setTimeout(r, 300));
+            continue;
+        }
 
-                if (stats.level >= 10) {
-                    log(`Goal achieved! Thieving level ${stats.level}`);
-                    break;
-                }
+        // Check if we have a target nearby
+        const target = findTarget(ctx);
+        if (!target) {
+            log('No targets nearby, walking to Lumbridge center...');
+            // Walk to Lumbridge center where Men/Women spawn
+            await ctx.bot.walkTo(3222, 3218);
+            consecutiveFails++;
 
-                // Dismiss any blocking dialogs
-                const state = ctx.sdk.getState();
-                if (state?.dialog.isOpen) {
-                    await ctx.sdk.sendClickDialog(0);
-                    await new Promise(r => setTimeout(r, 300));
-                    continue;
-                }
-
-                // Check if we have a target nearby
-                const target = findTarget(ctx);
-                if (!target) {
-                    log('No targets nearby, walking to Lumbridge center...');
-                    // Walk to Lumbridge center where Men/Women spawn
-                    await ctx.bot.walkTo(3222, 3218);
-                    consecutiveFails++;
-
-                    if (consecutiveFails >= 5) {
-                        log('Too many consecutive fails, aborting');
-                        break;
-                    }
-                    continue;
-                }
-
-                // Attempt pickpocket
-                const success = await pickpocket(ctx);
-                if (success) {
-                    consecutiveFails = 0;
-                } else {
-                    consecutiveFails++;
-                }
-
-                // Small delay between attempts
-                await new Promise(r => setTimeout(r, 600));
+            if (consecutiveFails >= 5) {
+                log('Too many consecutive fails, aborting');
+                break;
             }
+            continue;
+        }
 
-            const endStats = getThievingStats(ctx);
-            log(`\n=== Complete: Level ${endStats.level} (${endStats.xp} XP) ===`);
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 15 * 60 * 1000,  // 15 minutes
-        });
-    } finally {
-        await session.cleanup();
+        // Attempt pickpocket
+        const success = await pickpocket(ctx);
+        if (success) {
+            consecutiveFails = 0;
+        } else {
+            consecutiveFails++;
+        }
+
+        // Small delay between attempts
+        await new Promise(r => setTimeout(r, 600));
     }
-}
 
-main().catch(console.error);
+    const endStats = getThievingStats(ctx);
+    log(`\n=== Complete: Level ${endStats.level} (${endStats.xp} XP) ===`);
+}, {
+    timeout: 15 * 60 * 1000,  // 15 minutes
+    onDisconnect: 'wait',
+});

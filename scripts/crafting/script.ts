@@ -3,6 +3,8 @@
  *
  * Goal: Train Crafting from level 1 to level 10+ starting from Lumbridge spawn.
  *
+ * Usage: bun scripts/crafting/script.ts <botname> [--target=N]
+ *
  * Strategy:
  * 1. Sell shortbow at general store to get coins
  * 2. Collect cowhides from cow field
@@ -14,8 +16,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc } from '../../sdk/types';
 
 // Locations
@@ -35,7 +35,7 @@ const LOCATIONS = {
 // Note: Server has tick freeze issues during extended combat (known bug)
 // Using small batches (2 hides) for speed
 const HIDES_PER_TRIP = 2;  // Collect this many hides before crafting
-const TARGET_LEVEL = 10;
+const TARGET_LEVEL = parseInt(process.argv.find(a => a.startsWith('--target='))?.split('=')[1] ?? '10');
 
 // Stats tracking
 interface CraftingStats {
@@ -841,29 +841,14 @@ async function craftingLoop(ctx: ScriptContext): Promise<void> {
 }
 
 // Main script
-async function main() {
-    // Create fresh account
-    const username = `cr${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
+await runScript(async (ctx) => {
     try {
-        await runScript(async (ctx) => {
-            try {
-                await craftingLoop(ctx);
-            } catch (e) {
-                ctx.error(`Script aborted: ${e instanceof Error ? e.message : String(e)}`);
-                throw e;
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 30 * 60 * 1000,  // 30 minutes (leather crafting takes time)
-        });
-    } finally {
-        await session.cleanup();
+        await craftingLoop(ctx);
+    } catch (e) {
+        ctx.error(`Script aborted: ${e instanceof Error ? e.message : String(e)}`);
+        throw e;
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 30 * 60 * 1000,  // 30 minutes (leather crafting takes time)
+    onDisconnect: 'wait',
+});

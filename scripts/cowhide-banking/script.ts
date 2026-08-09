@@ -13,8 +13,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc } from '../../sdk/types';
 
 // Locations
@@ -544,35 +542,20 @@ async function cowhideLoop(ctx: ScriptContext): Promise<void> {
 }
 
 // Main script
-async function main() {
-    // Create fresh account
-    const username = `ch${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
+await runScript(async (ctx) => {
     try {
-        await runScript(async (ctx) => {
-            try {
-                await cowhideLoop(ctx);
-            } finally {
-                // Log final stats
-                const state = ctx.sdk.getState();
-                if (state) {
-                    ctx.log('=== Final Results ===');
-                    const hides = state.inventory.filter(i => /cow\s*hide/i.test(i.name));
-                    ctx.log(`Hides in inventory: ${hides.length}`);
-                    ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
-                }
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 15 * 60 * 1000,  // 15 minutes
-        });
+        await cowhideLoop(ctx);
     } finally {
-        await session.cleanup();
+        // Log final stats
+        const state = ctx.sdk.getState();
+        if (state) {
+            ctx.log('=== Final Results ===');
+            const hides = state.inventory.filter(i => /cow\s*hide/i.test(i.name));
+            ctx.log(`Hides in inventory: ${hides.length}`);
+            ctx.log(`Position: (${state.player?.worldX}, ${state.player?.worldZ})`);
+        }
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 15 * 60 * 1000,  // 15 minutes
+    onDisconnect: 'wait',
+});

@@ -7,13 +7,11 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets, Items, Locations } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 
 // Locations
 const NORMAL_TREES_AREA = { x: 3200, z: 3230 };
 const OAK_TREES_AREA = { x: 3203, z: 3243 };
-const GENERAL_STORE = Locations.LUMBRIDGE_SHOP;
+const GENERAL_STORE = { x: 3211, z: 3247 };
 
 const LOGS_BEFORE_FLETCH = 6;
 const MIN_LOGS_TO_FLETCH = 4;
@@ -405,54 +403,34 @@ async function fletchingGP(ctx: ScriptContext) {
 }
 
 // Main script
-async function main() {
-    // Create fresh account
-    const username = `fg${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, {
-        position: { x: 3224, z: 3205 },  // Near knife spawn SE of castle
-        inventory: [
-            { id: Items.BRONZE_AXE, count: 1 },
-        ],
-    });
+await runScript(async (ctx) => {
+    const { log } = ctx;
 
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+    log('=== Fletching GP Maximizer ===');
+    log('Goal: Maximize GP from fletching and selling longbows in 10 minutes');
 
-    try {
-        await runScript(async (ctx) => {
-            const { log } = ctx;
+    // Wait for state to initialize
+    await new Promise(r => setTimeout(r, 2000));
 
-            log('=== Fletching GP Maximizer ===');
-            log('Goal: Maximize GP from fletching and selling longbows in 10 minutes');
-
-            // Wait for state to initialize
-            await new Promise(r => setTimeout(r, 2000));
-
-            const state = ctx.sdk.getState();
-            if (!state?.player) {
-                ctx.error('No player state');
-                return;
-            }
-
-            log(`Starting at (${state.player.worldX}, ${state.player.worldZ})`);
-
-            // Dismiss any startup dialogs
-            await ctx.bot.dismissBlockingUI();
-
-            // Run the fletching loop
-            await fletchingGP(ctx);
-
-            log('=== Script Complete ===');
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 10 * 60 * 1000,  // 10 minutes
-        });
-    } finally {
-        await session.cleanup();
+    const state = ctx.sdk.getState();
+    if (!state?.player) {
+        ctx.error('No player state');
+        return;
     }
-}
 
-main().catch(console.error);
+    log(`Starting at (${state.player.worldX}, ${state.player.worldZ})`);
+
+    // Dismiss any startup dialogs
+    await ctx.bot.dismissBlockingUI();
+
+    // Run the fletching loop
+    await fletchingGP(ctx);
+
+    log('=== Script Complete ===');
+}, {
+    timeout: 10 * 60 * 1000,  // 10 minutes
+    onDisconnect: 'wait',
+});
 
 // Helper
 function sleep(ms: number): Promise<void> {

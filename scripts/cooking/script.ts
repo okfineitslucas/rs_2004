@@ -15,8 +15,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc, NearbyLoc, InventoryItem } from '../../sdk/types';
 
 // Key locations
@@ -667,41 +665,26 @@ async function mainLoop(ctx: ScriptContext, stats: Stats): Promise<void> {
     ctx.log(`\nGoal achieved! Cooking level ${getCookingLevel(ctx)}`);
 }
 
-async function main() {
-    // Create fresh account
-    const username = `CK${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+await runScript(async (ctx) => {
+    const stats: Stats = {
+        fishCaught: 0,
+        fishCooked: 0,
+        fishBurnt: 0,
+        cycles: 0,
+        startCookingXp: getCookingXp(ctx),
+        startTime: Date.now(),
+        lastProgressTime: Date.now(),
+    };
 
     try {
-        await runScript(async (ctx) => {
-            const stats: Stats = {
-                fishCaught: 0,
-                fishCooked: 0,
-                fishBurnt: 0,
-                cycles: 0,
-                startCookingXp: getCookingXp(ctx),
-                startTime: Date.now(),
-                lastProgressTime: Date.now(),
-            };
-
-            try {
-                await mainLoop(ctx, stats);
-            } catch (e) {
-                ctx.error(`Script aborted: ${e}`);
-                throw e;
-            } finally {
-                logFinalStats(ctx, stats);
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 15 * 60 * 1000,
-        });
+        await mainLoop(ctx, stats);
+    } catch (e) {
+        ctx.error(`Script aborted: ${e}`);
+        throw e;
     } finally {
-        await session.cleanup();
+        logFinalStats(ctx, stats);
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 15 * 60 * 1000,
+    onDisconnect: 'wait',
+});

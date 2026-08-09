@@ -17,8 +17,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 import type { NearbyNpc } from '../../sdk/types';
 
 // Spell component IDs
@@ -306,33 +304,18 @@ function logFinalStats(ctx: ScriptContext, stats: MagicStats): void {
 }
 
 // Main script
-async function main() {
-    // Create fresh account
-    const username = `mg${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
-
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
+await runScript(async (ctx) => {
     try {
-        await runScript(async (ctx) => {
-            try {
-                await magicTrainingLoop(ctx);
-            } finally {
-                // Log final state
-                const state = ctx.sdk.getState();
-                if (state) {
-                    const magic = state.skills.find(s => s.name === 'Magic');
-                    ctx.log(`Final Magic: Level ${magic?.baseLevel ?? '?'}, XP ${magic?.experience ?? '?'}`);
-                }
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 5 * 60 * 1000,  // 5 minutes
-        });
+        await magicTrainingLoop(ctx);
     } finally {
-        await session.cleanup();
+        // Log final state
+        const state = ctx.sdk.getState();
+        if (state) {
+            const magic = state.skills.find(s => s.name === 'Magic');
+            ctx.log(`Final Magic: Level ${magic?.baseLevel ?? '?'}, XP ${magic?.experience ?? '?'}`);
+        }
     }
-}
-
-main().catch(console.error);
+}, {
+    timeout: 5 * 60 * 1000,  // 5 minutes
+    onDisconnect: 'wait',
+});

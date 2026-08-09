@@ -3,6 +3,8 @@
  *
  * Goal: Train Agility from level 1 to 10+ using the Gnome Stronghold Agility Course
  *
+ * Usage: bun scripts/agility/script.ts <botname> [--target=N]
+ *
  * Uses GNOME_AGILITY preset to start directly at the course.
  *
  * Course obstacles (in order):
@@ -19,14 +21,12 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 
 // Gnome Stronghold Agility Course start location
 const GNOME_AGILITY_START = { x: 2474, z: 3436 };
 
 // XP requirements
-const TARGET_LEVEL = 10;
+const TARGET_LEVEL = parseInt(process.argv.find(a => a.startsWith('--target='))?.split('=')[1] ?? '10');
 const XP_FOR_LEVEL_10 = 1154;
 
 // Course obstacle definitions (in order around the course)
@@ -271,21 +271,9 @@ async function trainAgility(ctx: ScriptContext): Promise<void> {
     }
 }
 
-async function main() {
-    const username = `ag${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.GNOME_AGILITY);
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
-
-    try {
-        await runScript(async (ctx) => {
-            await trainAgility(ctx);
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 10 * 60 * 1000,  // 10 minutes
-        });
-    } finally {
-        await session.cleanup();
-    }
-}
-
-main().catch(console.error);
+await runScript(async (ctx) => {
+    await trainAgility(ctx);
+}, {
+    timeout: 10 * 60 * 1000,  // 10 minutes
+    onDisconnect: 'wait',
+});

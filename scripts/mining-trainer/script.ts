@@ -15,8 +15,6 @@
  */
 
 import { runScript, type ScriptContext } from '../../sdk/runner';
-import { generateSave, TestPresets } from '../../test/utils/save-generator';
-import { launchBotWithSDK } from '../../test/utils/browser';
 
 // SE Varrock mine - has copper and tin, no aggressive monsters
 const TARGET_MINE = { x: 3285, z: 3365 };
@@ -285,251 +283,236 @@ async function walkWithWaypoints(
     return { foundRocks: false };
 }
 
-async function main() {
-    // Create fresh account
-    const username = `mn${Math.random().toString(36).slice(2, 7)}`;
-    await generateSave(username, TestPresets.LUMBRIDGE_SPAWN);
+await runScript(async (ctx) => {
+    const { bot, sdk, log } = ctx;
 
-    // Launch browser
-    const session = await launchBotWithSDK(username, { usePuppeteer: true });
+    // Log initial state
+    logProgress(ctx, 'START');
+    let oresMined = 0;
+    let lastXp = getMiningStats(ctx).xp;
 
-    try {
-        await runScript(async (ctx) => {
-            const { bot, sdk, log } = ctx;
-
-            // Log initial state
-            logProgress(ctx, 'START');
-            let oresMined = 0;
-            let lastXp = getMiningStats(ctx).xp;
-
-            // Check for pickaxe
-            let pickaxe = sdk.findInventoryItem(/pickaxe/i);
-            if (!pickaxe) {
-                // Check if already equipped
-                pickaxe = sdk.findEquipmentItem(/pickaxe/i);
-                if (!pickaxe) {
-                    log('ERROR: No pickaxe in inventory or equipped!');
-                    return;
-                }
-                log(`Found ${pickaxe.name} already equipped`);
-            } else {
-                log(`Found ${pickaxe.name} in inventory - equipping it...`);
-                const equipResult = await bot.equipItem(pickaxe);
-                if (equipResult.success) {
-                    log('Pickaxe equipped!');
-                } else {
-                    log(`Failed to equip pickaxe: ${equipResult.message} - will try mining anyway`);
-                }
-            }
-
-            // Walk to SE Varrock mine (safer than Al Kharid - no scorpions)
-            log('Walking to SE Varrock mine...');
-            await walkWithWaypoints(ctx, WAYPOINTS_TO_MINE, 'ARRIVED AT MINE');
-
-            // Check current position and look for rocks
-            const posState = ctx.sdk.getState();
-            const currentPos = posState?.player
-                ? { x: posState.player.worldX, z: posState.player.worldZ }
-                : TARGET_MINE;
-
-            // Update mine location to where we actually ended up (for drift detection)
-            const actualMineLocation = { ...currentPos };
-
-            // Look for rocks in the area - if none found, try walking around
-            let rocks = findRocks(ctx);
-            if (rocks.length === 0) {
-                log(`No rocks at (${currentPos.x}, ${currentPos.z}), searching nearby...`);
-                // Try walking to nearby locations to find rocks
-                const searchOffsets = [
-                    { x: -10, z: 0 }, { x: 10, z: 0 },
-                    { x: 0, z: -10 }, { x: 0, z: 10 },
-                    { x: -15, z: -15 }, { x: 15, z: -15 },
-                ];
-                for (const offset of searchOffsets) {
-                    const searchX = currentPos.x + offset.x;
-                    const searchZ = currentPos.z + offset.z;
-                    log(`Searching at (${searchX}, ${searchZ})...`);
-                    await walkSmallSteps(ctx, searchX, searchZ, 8);
-
-                    rocks = findRocks(ctx);
-                    if (rocks.length > 0) {
-                        const newPos = ctx.sdk.getState()?.player;
-                        if (newPos) {
-                            actualMineLocation.x = newPos.worldX;
-                            actualMineLocation.z = newPos.worldZ;
-                        }
-                        log(`Found ${rocks.length} rocks at (${actualMineLocation.x}, ${actualMineLocation.z})!`);
-                        break;
-                    }
-                }
-            }
-
-            logProgress(ctx, 'READY TO MINE');
-
-            // Cache of rock ID -> ore type (from prospecting)
-            const oreTypeCache = new Map<number, string>();
-            let consecutiveFailures = 0;
-            const MAX_FAILURES = 5;
-
-            // Main mining loop
-            while (true) {
-                const state = ctx.sdk.getState();
-                if (!state?.player) {
-                    await new Promise(r => setTimeout(r, 1000));
-                    continue;
-                }
-
-                const currentStats = getMiningStats(ctx);
-
-                // Check for XP gain (successful mine)
-                if (currentStats.xp > lastXp) {
-                    const xpGained = currentStats.xp - lastXp;
-                    oresMined++;
-                    lastXp = currentStats.xp;
-                    consecutiveFailures = 0;  // Reset on success
-
-                    if (oresMined % 5 === 0) {
-                        logProgress(ctx, `MINED #${oresMined}`);
-                    }
-                }
-
-                // Dismiss any dialogs (level-up messages)
-                if (state.dialog.isOpen) {
-                    await sdk.sendClickDialog(0);
-                    await new Promise(r => setTimeout(r, 300));
-                    continue;
-                }
-
-                // Check if inventory is full - drop ore
-                if (isInventoryFull(ctx)) {
-                    log('Inventory full, dropping ore...');
-                    const dropped = await dropOre(ctx);
-                    log(`Dropped ${dropped} ores`);
-                    continue;
-                }
-
-                // Find rocks
-                const rocks = findRocks(ctx);
-                if (rocks.length === 0) {
-                    // Return to mine center
-                    const player = state.player;
-                    const distFromMine = Math.sqrt(
-                        Math.pow(player.worldX - actualMineLocation.x, 2) +
-                        Math.pow(player.worldZ - actualMineLocation.z, 2)
-                    );
-                    if (distFromMine > 5) {
-                        log(`No rocks nearby, returning to mine center (${distFromMine.toFixed(0)} tiles away)...`);
-                        await walkSmallSteps(ctx, actualMineLocation.x, actualMineLocation.z, 8);
-                    } else {
-                        log('No rocks nearby, waiting for respawn...');
-                        await new Promise(r => setTimeout(r, 1500));
-                    }
-                    continue;
-                }
-
-                // Find a mineable rock - only prospect rocks within reasonable range
-                const MAX_PROSPECT_DIST = 8;
-                let targetRock: RockInfo | null = null;
-
-                for (const rock of rocks) {
-                    // Check cache first
-                    const cachedOre = oreTypeCache.get(rock.id);
-                    if (cachedOre) {
-                        if (cachedOre === 'empty') continue;
-                        if (!canMineOre(cachedOre, currentStats.level)) {
-                            continue;  // Skip rocks we can't mine
-                        }
-                        targetRock = rock;
-                        targetRock.oreType = cachedOre;
-                        break;
-                    }
-
-                    // Only prospect nearby rocks (don't walk too far)
-                    if (rock.distance > MAX_PROSPECT_DIST) {
-                        continue;
-                    }
-
-                    // Unknown rock - prospect it
-                    log(`Prospecting rock id=${rock.id} dist=${rock.distance}...`);
-                    const oreType = await prospectRock(ctx, rock);
-                    if (oreType) {
-                        log(`Rock ${rock.id} = ${oreType}`);
-                        oreTypeCache.set(rock.id, oreType);
-
-                        if (oreType !== 'empty' && canMineOre(oreType, currentStats.level)) {
-                            targetRock = rock;
-                            targetRock.oreType = oreType;
-                            break;
-                        }
-                    }
-                }
-
-                if (!targetRock) {
-                    consecutiveFailures++;
-                    log(`No mineable rocks found (failure ${consecutiveFailures}/${MAX_FAILURES})`);
-
-                    if (consecutiveFailures >= MAX_FAILURES) {
-                        log('ERROR: No mineable rocks at this location! Need copper/tin at level 1.');
-                        log('Cached ore types: ' + Array.from(oreTypeCache.entries()).map(([id, ore]) => `${id}=${ore}`).join(', '));
-                        return;  // Exit script - wrong mine location
-                    }
-
-                    await new Promise(r => setTimeout(r, 2000));
-                    continue;
-                }
-
-                // Mine the rock
-                log(`Mining ${targetRock.oreType} rock id=${targetRock.id} dist=${targetRock.distance}`);
-                const startXp = currentStats.xp;
-                const startTick = ctx.sdk.getState()?.tick ?? 0;
-
-                const mineResult = await sdk.sendInteractLoc(
-                    targetRock.x, targetRock.z, targetRock.id, targetRock.mineOpIndex
-                );
-
-                if (!mineResult.success) {
-                    log(`Mine action failed: ${mineResult.message}`);
-                    consecutiveFailures++;
-                    await new Promise(r => setTimeout(r, 500));
-                    continue;
-                }
-
-                // Wait for mining to complete
-                try {
-                    await sdk.waitForCondition(state => {
-                        // Success: XP gained
-                        const miningXp = state.skills.find(s => s.name === 'Mining')?.experience ?? 0;
-                        if (miningXp > startXp) return true;
-
-                        // Rock depleted
-                        const rockNow = state.nearbyLocs.find(l =>
-                            l.x === targetRock!.x && l.z === targetRock!.z
-                        );
-                        if (!rockNow || rockNow.id !== targetRock!.id) return true;
-
-                        // Dismiss dialogs
-                        if (state.dialog.isOpen) {
-                            sdk.sendClickDialog(0).catch(() => {});
-                        }
-
-                        return false;
-                    }, 8000);
-
-                    consecutiveFailures = 0;
-                } catch {
-                    consecutiveFailures++;
-                    log(`Mining timeout (failure ${consecutiveFailures}/${MAX_FAILURES})`);
-                }
-
-                await new Promise(r => setTimeout(r, 200));
-            }
-        }, {
-            connection: { bot: session.bot, sdk: session.sdk },
-            timeout: 5 * 60 * 1000,  // 5 minutes
-        });
-    } finally {
-        await session.cleanup();
+    // Check for pickaxe
+    let pickaxe = sdk.findInventoryItem(/pickaxe/i);
+    if (!pickaxe) {
+        // Check if already equipped
+        pickaxe = sdk.findEquipmentItem(/pickaxe/i);
+        if (!pickaxe) {
+            log('ERROR: No pickaxe in inventory or equipped!');
+            return;
+        }
+        log(`Found ${pickaxe.name} already equipped`);
+    } else {
+        log(`Found ${pickaxe.name} in inventory - equipping it...`);
+        const equipResult = await bot.equipItem(pickaxe);
+        if (equipResult.success) {
+            log('Pickaxe equipped!');
+        } else {
+            log(`Failed to equip pickaxe: ${equipResult.message} - will try mining anyway`);
+        }
     }
-}
 
-main().catch(console.error);
+    // Walk to SE Varrock mine (safer than Al Kharid - no scorpions)
+    log('Walking to SE Varrock mine...');
+    await walkWithWaypoints(ctx, WAYPOINTS_TO_MINE, 'ARRIVED AT MINE');
+
+    // Check current position and look for rocks
+    const posState = ctx.sdk.getState();
+    const currentPos = posState?.player
+        ? { x: posState.player.worldX, z: posState.player.worldZ }
+        : TARGET_MINE;
+
+    // Update mine location to where we actually ended up (for drift detection)
+    const actualMineLocation = { ...currentPos };
+
+    // Look for rocks in the area - if none found, try walking around
+    let rocks = findRocks(ctx);
+    if (rocks.length === 0) {
+        log(`No rocks at (${currentPos.x}, ${currentPos.z}), searching nearby...`);
+        // Try walking to nearby locations to find rocks
+        const searchOffsets = [
+            { x: -10, z: 0 }, { x: 10, z: 0 },
+            { x: 0, z: -10 }, { x: 0, z: 10 },
+            { x: -15, z: -15 }, { x: 15, z: -15 },
+        ];
+        for (const offset of searchOffsets) {
+            const searchX = currentPos.x + offset.x;
+            const searchZ = currentPos.z + offset.z;
+            log(`Searching at (${searchX}, ${searchZ})...`);
+            await walkSmallSteps(ctx, searchX, searchZ, 8);
+
+            rocks = findRocks(ctx);
+            if (rocks.length > 0) {
+                const newPos = ctx.sdk.getState()?.player;
+                if (newPos) {
+                    actualMineLocation.x = newPos.worldX;
+                    actualMineLocation.z = newPos.worldZ;
+                }
+                log(`Found ${rocks.length} rocks at (${actualMineLocation.x}, ${actualMineLocation.z})!`);
+                break;
+            }
+        }
+    }
+
+    logProgress(ctx, 'READY TO MINE');
+
+    // Cache of rock ID -> ore type (from prospecting)
+    const oreTypeCache = new Map<number, string>();
+    let consecutiveFailures = 0;
+    const MAX_FAILURES = 5;
+
+    // Main mining loop
+    while (true) {
+        const state = ctx.sdk.getState();
+        if (!state?.player) {
+            await new Promise(r => setTimeout(r, 1000));
+            continue;
+        }
+
+        const currentStats = getMiningStats(ctx);
+
+        // Check for XP gain (successful mine)
+        if (currentStats.xp > lastXp) {
+            const xpGained = currentStats.xp - lastXp;
+            oresMined++;
+            lastXp = currentStats.xp;
+            consecutiveFailures = 0;  // Reset on success
+
+            if (oresMined % 5 === 0) {
+                logProgress(ctx, `MINED #${oresMined}`);
+            }
+        }
+
+        // Dismiss any dialogs (level-up messages)
+        if (state.dialog.isOpen) {
+            await sdk.sendClickDialog(0);
+            await new Promise(r => setTimeout(r, 300));
+            continue;
+        }
+
+        // Check if inventory is full - drop ore
+        if (isInventoryFull(ctx)) {
+            log('Inventory full, dropping ore...');
+            const dropped = await dropOre(ctx);
+            log(`Dropped ${dropped} ores`);
+            continue;
+        }
+
+        // Find rocks
+        const rocks = findRocks(ctx);
+        if (rocks.length === 0) {
+            // Return to mine center
+            const player = state.player;
+            const distFromMine = Math.sqrt(
+                Math.pow(player.worldX - actualMineLocation.x, 2) +
+                Math.pow(player.worldZ - actualMineLocation.z, 2)
+            );
+            if (distFromMine > 5) {
+                log(`No rocks nearby, returning to mine center (${distFromMine.toFixed(0)} tiles away)...`);
+                await walkSmallSteps(ctx, actualMineLocation.x, actualMineLocation.z, 8);
+            } else {
+                log('No rocks nearby, waiting for respawn...');
+                await new Promise(r => setTimeout(r, 1500));
+            }
+            continue;
+        }
+
+        // Find a mineable rock - only prospect rocks within reasonable range
+        const MAX_PROSPECT_DIST = 8;
+        let targetRock: RockInfo | null = null;
+
+        for (const rock of rocks) {
+            // Check cache first
+            const cachedOre = oreTypeCache.get(rock.id);
+            if (cachedOre) {
+                if (cachedOre === 'empty') continue;
+                if (!canMineOre(cachedOre, currentStats.level)) {
+                    continue;  // Skip rocks we can't mine
+                }
+                targetRock = rock;
+                targetRock.oreType = cachedOre;
+                break;
+            }
+
+            // Only prospect nearby rocks (don't walk too far)
+            if (rock.distance > MAX_PROSPECT_DIST) {
+                continue;
+            }
+
+            // Unknown rock - prospect it
+            log(`Prospecting rock id=${rock.id} dist=${rock.distance}...`);
+            const oreType = await prospectRock(ctx, rock);
+            if (oreType) {
+                log(`Rock ${rock.id} = ${oreType}`);
+                oreTypeCache.set(rock.id, oreType);
+
+                if (oreType !== 'empty' && canMineOre(oreType, currentStats.level)) {
+                    targetRock = rock;
+                    targetRock.oreType = oreType;
+                    break;
+                }
+            }
+        }
+
+        if (!targetRock) {
+            consecutiveFailures++;
+            log(`No mineable rocks found (failure ${consecutiveFailures}/${MAX_FAILURES})`);
+
+            if (consecutiveFailures >= MAX_FAILURES) {
+                log('ERROR: No mineable rocks at this location! Need copper/tin at level 1.');
+                log('Cached ore types: ' + Array.from(oreTypeCache.entries()).map(([id, ore]) => `${id}=${ore}`).join(', '));
+                return;  // Exit script - wrong mine location
+            }
+
+            await new Promise(r => setTimeout(r, 2000));
+            continue;
+        }
+
+        // Mine the rock
+        log(`Mining ${targetRock.oreType} rock id=${targetRock.id} dist=${targetRock.distance}`);
+        const startXp = currentStats.xp;
+        const startTick = ctx.sdk.getState()?.tick ?? 0;
+
+        const mineResult = await sdk.sendInteractLoc(
+            targetRock.x, targetRock.z, targetRock.id, targetRock.mineOpIndex
+        );
+
+        if (!mineResult.success) {
+            log(`Mine action failed: ${mineResult.message}`);
+            consecutiveFailures++;
+            await new Promise(r => setTimeout(r, 500));
+            continue;
+        }
+
+        // Wait for mining to complete
+        try {
+            await sdk.waitForCondition(state => {
+                // Success: XP gained
+                const miningXp = state.skills.find(s => s.name === 'Mining')?.experience ?? 0;
+                if (miningXp > startXp) return true;
+
+                // Rock depleted
+                const rockNow = state.nearbyLocs.find(l =>
+                    l.x === targetRock!.x && l.z === targetRock!.z
+                );
+                if (!rockNow || rockNow.id !== targetRock!.id) return true;
+
+                // Dismiss dialogs
+                if (state.dialog.isOpen) {
+                    sdk.sendClickDialog(0).catch(() => {});
+                }
+
+                return false;
+            }, 8000);
+
+            consecutiveFailures = 0;
+        } catch {
+            consecutiveFailures++;
+            log(`Mining timeout (failure ${consecutiveFailures}/${MAX_FAILURES})`);
+        }
+
+        await new Promise(r => setTimeout(r, 200));
+    }
+}, {
+    timeout: 5 * 60 * 1000,  // 5 minutes
+    onDisconnect: 'wait',
+});
