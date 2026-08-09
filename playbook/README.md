@@ -8,10 +8,17 @@ turns it into behaviour.
 low token cost throughout. The agent should reach for an existing play instead
 of re-deriving the world from scratch in an MCP burst.
 
-Each play is a piece of reasoning done once and then never again. That is the
-whole point — not code reuse for its own sake, but making the next session
-cheaper than the last. A play that still requires the agent to think hard about
-the world before calling it has not finished being written.
+Each play is a piece of reasoning done once and then never again — not code
+reuse for its own sake, but the compounding step that makes the next session
+both cheaper and more capable. A play that still requires the agent to think
+hard about the world before calling it has not finished being written.
+
+Plays exist so the agent can spend its attention on the interesting parts:
+where to go, what to try, what the character is actually here for. Automating
+the boring middle is what buys room to play.
+
+Nothing here should be so game-specific that the shape wouldn't transfer to a
+different domain. Explore, encode, compose.
 
 > **Status: contract defined, implementations pending.** Nothing here is built
 > yet. The contract is written first, deliberately, so that plays are composable

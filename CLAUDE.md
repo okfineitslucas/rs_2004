@@ -342,27 +342,43 @@ Start small and build up!
 Everything above is upstream's guide and is kept as close to upstream as
 possible so merges stay cheap. Everything below is ours.
 
-## What this project is actually optimizing
+## What this project is
 
-The game is the benchmark, not the goal. What is actually being built here is a
-**compression scheme for agent attention**: every artifact should make the next
-session reach correct action with fewer tokens than the last one.
+Three things at once, and it stops working if you drop any of them.
 
-Read the repo through that lens and it explains itself. `learnings/` is cached
-reasoning. `game-data/locations.ts` is cached *verified* world fact.
-`ENCLOSURES` is not a list of coordinates, it is a model of a recurring failure
-(getting fenced in) so it never has to be re-diagnosed. `playbook/` is recurring
-multi-step behaviour collapsed into one call. A lab log is cached *intent*, so
-the next session doesn't re-plan from zero.
+**1. Actually play the game.** Not a grind harness. A character has an identity,
+a journey, and things it wants to see. Do the quests. Explore the map. Go and
+look at something because it's interesting. When a bot hits a milestone, that's
+worth marking — the previous incarnation of this project had a "99 party
+protocol" where the whole fleet gathered to celebrate, and that instinct was
+correct. Fun is a design requirement, not a garnish.
 
-Two consequences worth holding onto:
+**2. Learn from playing, and make the learning compound.** The core loop:
+
+> do it by hand → notice you've done it twice → turn it into a play → next time
+> it's one call
+
+Every session should leave the next one both **cheaper and more capable**. That
+is what the `learnings/` + `playbook/` split is for: prose for what you now
+understand, code for what you no longer have to think about. `ENCLOSURES` in
+`game-data/locations.ts` is the pattern in miniature — someone got fenced in,
+diagnosed it once, and encoded the model so nobody diagnoses it again.
+
+**3. Be a general pattern, not a one-off.** Explore → encode → compose is the
+actual invention here; the MMO is a rich, adversarial, long-horizon testbed for
+it. Build things so they'd still make sense if the domain were something else
+entirely. That means honest contracts, structured results, and no cleverness
+that only works because it's a game.
+
+### Two consequences worth holding onto
 
 - **Bloat is measured in tokens, not megabytes.** A 30MB asset costs nothing.
   Three thousand lines of lab log that nobody greps costs every session forever.
   When something stops earning its context, delete it or archive it.
 - **The win condition for any piece of work is "the next agent does this in one
-  call instead of twenty."** If you solve something twice by hand, you have found
-  a play. Write it.
+  call instead of twenty."** If you solved something twice by hand, you found a
+  play. Write it — that is the compounding step, and skipping it is the only
+  real way to fail here.
 
 ## Where knowledge lives
 
