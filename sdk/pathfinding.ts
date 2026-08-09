@@ -79,6 +79,41 @@ export function findLongPath(
     return unpackWaypoints(waypointsRaw);
 }
 
+// ============ Spatial Reasoning ============
+
+/** Can a 1x1 entity walk in a straight line from src to dest? (no walls/obstacles blocking) */
+export function hasLineOfWalk(
+    level: number, srcX: number, srcZ: number, destX: number, destZ: number
+): boolean {
+    if (!initialized) initPathfinding();
+    return rsmod.hasLineOfWalk(level, srcX, srcZ, destX, destZ, 1, 1, 1, 1, 0);
+}
+
+/** Can a 1x1 entity see from src to dest? (line of sight, ignores walk-only blockers) */
+export function hasLineOfSight(
+    level: number, srcX: number, srcZ: number, destX: number, destZ: number
+): boolean {
+    if (!initialized) initPathfinding();
+    return rsmod.hasLineOfSight(level, srcX, srcZ, destX, destZ, 1, 1, 1, 1, 0);
+}
+
+/** Can a 1x1 entity take one step in a direction? offsetX/offsetZ should be -1, 0, or 1. */
+export function canTravel(
+    level: number, x: number, z: number, offsetX: number, offsetZ: number
+): boolean {
+    if (!initialized) initPathfinding();
+    return rsmod.canTravel(level, x, z, offsetX, offsetZ, 1, 0, CollisionType.NORMAL);
+}
+
+/** Check if a tile has specific collision flags set. */
+export function isFlagged(x: number, z: number, level: number, masks: number): boolean {
+    if (!initialized) initPathfinding();
+    return rsmod.isFlagged(x, z, level, masks);
+}
+
+// Re-export collision enums for scripts
+export { CollisionFlag, CollisionType, BlockAccessFlag } from '../vendor/rsmod-pathfinder';
+
 // Unpack waypoints from rsmod format
 function unpackWaypoints(waypointsRaw: Uint32Array): Array<{ x: number; z: number; level: number }> {
     const waypoints: Array<{ x: number; z: number; level: number }> = [];

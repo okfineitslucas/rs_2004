@@ -555,9 +555,13 @@ export class BotActions {
 
     /** Pick up an item from the ground. */
     async pickupItem(target: GroundItem | string | RegExp): Promise<PickupResult> {
+        const item = this.helpers.resolveGroundItem(target);
         return this.helpers.withDoorRetry(
             () => this._pickupItemOnce(target),
-            (r) => r.reason === 'cant_reach' || r.reason === 'timeout'
+            (r) => r.reason === 'cant_reach' || r.reason === 'timeout',
+            2,
+            item?.x,
+            item?.z
         );
     }
 
@@ -615,9 +619,13 @@ export class BotActions {
 
     /** Talk to an NPC and wait for dialog to open. */
     async talkTo(target: NearbyNpc | string | RegExp): Promise<TalkResult> {
+        const npc = this.helpers.resolveNpc(target);
         return this.helpers.withDoorRetry(
             () => this._talkToOnce(target),
-            (r) => !r.success && (r.message?.includes("can't reach") || r.message?.includes('Timed out'))
+            (r) => !r.success && (r.message?.includes("can't reach") || r.message?.includes('Timed out')),
+            2,
+            npc?.x,
+            npc?.z
         );
     }
 
@@ -686,15 +694,76 @@ export class BotActions {
         let doorRetryCount = 0;
         let poorProgressCount = 0;
 
-        // Try to open a blocking door. Returns true if door was opened.
+        // Try to open a blocking door. Uses collision data to find the RIGHT door.
         const tryOpenDoor = async (): Promise<boolean> => {
             if (doorRetryCount >= MAX_DOOR_RETRIES) return false;
-            if (await this.helpers.tryOpenBlockingDoor()) {
+            if (await this.helpers.tryOpenBlockingDoor(x, z)) {
                 doorRetryCount++;
                 await this.sdk.waitForTicks(1);
                 return true;
             }
             return false;
+        };
+
+        // Fallback when static pathfinding has no usable waypoints (common around dynamic gates).
+        // Let server-side walking run, then recover with door opening + small nudges.
+        const directWalkFallback = async (reason: string): Promise<'arrived' | 'progress' | 'blocked'> => {
+            const startPos = { ...pos };
+            const startTick = this.sdk.getState()?.tick || 0;
+
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const result = await this.helpers.walkStepToward(x, z, tolerance, pos);
+                pos = result.pos;
+
+                if (distTo(pos) <= tolerance || result.status === 'arrived') {
+                    return 'arrived';
+                }
+
+                if (result.status === 'progress') {
+                    return 'progress';
+                }
+
+                // "can't reach" is a strong signal that a door/gate interaction is needed.
+                if (this.helpers.checkCantReachMessage(startTick)) {
+                    const opened = await tryOpenDoor();
+                    if (opened) {
+                        const retry = await this.helpers.walkStepToward(x, z, tolerance, pos);
+                        pos = retry.pos;
+                        if (distTo(pos) <= tolerance || retry.status === 'arrived') {
+                            return 'arrived';
+                        }
+                        if (retry.status === 'progress') {
+                            return 'progress';
+                        }
+                    }
+                }
+
+                // Tiny nudge to break corner deadlocks before another direct attempt.
+                await this.sdk.sendWalk(
+                    pos.x + (attempt % 2 === 0 ? 1 : -1),
+                    pos.z + (attempt === 1 ? -1 : 1),
+                    true
+                );
+                await this.sdk.waitForTicks(1);
+
+                const current = this.sdk.getState()?.player;
+                if (current) {
+                    pos = { x: current.worldX, z: current.worldZ };
+                    if (distTo(pos) <= tolerance) {
+                        return 'arrived';
+                    }
+                }
+            }
+
+            const moved = this.helpers.distance(startPos.x, startPos.z, pos.x, pos.z);
+            if (moved >= 2) {
+                return 'progress';
+            }
+
+            console.error(
+                `[walkTo] DIRECT FALLBACK BLOCKED: ${reason} - from (${startPos.x}, ${startPos.z}) now at (${pos.x}, ${pos.z}) to (${x}, ${z})`
+            );
+            return 'blocked';
         };
 
         for (let i = 0; i < MAX_ITERATIONS; i++) {
@@ -703,10 +772,30 @@ export class BotActions {
             if (!path.success || !path.waypoints?.length) {
                 await this.sdk.waitForTicks(1);
                 path = await this.sdk.sendFindPath(x, z, 500);
-                if (!path.success || !path.waypoints?.length) {
-                    console.error(`[walkTo] PATHFINDING FAILED: ${path.error ?? 'no waypoints'} - from (${pos.x}, ${pos.z}) to (${x}, ${z})`);
-                    return { success: false, message: `No path to (${x}, ${z}) from (${pos.x}, ${pos.z}): ${path.error ?? 'no waypoints'}` };
+            }
+
+            const hasWaypoints = !!path.success && (path.waypoints?.length ?? 0) > 0;
+            if (!hasWaypoints) {
+                const reason = path.error ?? (!path.success ? 'pathfind failed' : 'no waypoints');
+                const fallback = await directWalkFallback(reason);
+                if (fallback === 'arrived') {
+                    return { success: true, message: 'Arrived' };
                 }
+                if (fallback === 'progress') {
+                    poorProgressCount = 0;
+                    continue;
+                }
+
+                // One more explicit door attempt before giving up.
+                if (await tryOpenDoor()) {
+                    poorProgressCount = 0;
+                    continue;
+                }
+
+                return {
+                    success: false,
+                    message: `No path to (${x}, ${z}) from (${pos.x}, ${pos.z}): ${reason}`
+                };
             }
 
             // Walk waypoints
@@ -1037,34 +1126,23 @@ export class BotActions {
             return { success: false, message: 'No banker NPC or bank booth found nearby', reason: 'no_bank_found' };
         }
 
-        // Walk near the bank target first - this handles doors
-        const target = banker || bankBooth!;
-        if (target.distance > 2) {
-            const walkResult = await this.walkTo(target.x, target.z, 2);
-            if (!walkResult.success) {
-                return { success: false, message: `Cannot reach bank: ${walkResult.message}`, reason: 'cant_reach' };
-            }
-        }
-
-        // Re-find targets after walking (they may have changed)
-        const bankerNow = this.sdk.findNearbyNpc(/banker/i);
-        const bankBoothNow = this.sdk.findNearbyLoc(/bank booth|bank chest/i);
-
+        // Interact directly — the game server auto-walks to the target (MOVE_OPCLICK)
+        // No need to manually pathfind; the server handles navigation including doors/walls
         let interactSuccess = false;
 
-        if (bankerNow) {
-            const bankOpt = bankerNow.optionsWithIndex.find(o => /^bank$/i.test(o.text));
+        if (banker) {
+            const bankOpt = banker.optionsWithIndex.find(o => /^bank$/i.test(o.text));
             if (bankOpt) {
-                await this.sdk.sendInteractNpc(bankerNow.index, bankOpt.opIndex);
+                await this.sdk.sendInteractNpc(banker.index, bankOpt.opIndex);
                 interactSuccess = true;
             }
         }
 
-        if (!interactSuccess && bankBoothNow) {
-            const bankOpt = bankBoothNow.optionsWithIndex.find(o => /^bank$/i.test(o.text)) ||
-                           bankBoothNow.optionsWithIndex.find(o => /use/i.test(o.text));
+        if (!interactSuccess && bankBooth) {
+            const bankOpt = bankBooth.optionsWithIndex.find(o => /^bank$/i.test(o.text)) ||
+                           bankBooth.optionsWithIndex.find(o => /use/i.test(o.text));
             if (bankOpt) {
-                await this.sdk.sendInteractLoc(bankBoothNow.x, bankBoothNow.z, bankBoothNow.id, bankOpt.opIndex);
+                await this.sdk.sendInteractLoc(bankBooth.x, bankBooth.z, bankBooth.id, bankOpt.opIndex);
                 interactSuccess = true;
             }
         }
@@ -1085,6 +1163,15 @@ export class BotActions {
                 const currentState = this.sdk.getState();
 
                 if (currentState?.interface?.isOpen) {
+                    // Wait for bank items to populate (Component data needs time to sync)
+                    try {
+                        await this.sdk.waitForCondition(s => {
+                            return s.bank?.items && s.bank.items.length > 0;
+                        }, 3000);
+                    } catch {
+                        // Items didn't populate — bank might genuinely be empty, or sync is slow
+                        // Still return success since the interface is open (deposits still work)
+                    }
                     return { success: true, message: `Bank opened (interfaceId: ${currentState.interface.interfaceId})` };
                 }
 
@@ -1101,6 +1188,12 @@ export class BotActions {
 
         const finalState = this.sdk.getState();
         if (finalState?.interface?.isOpen) {
+            // Wait for bank items to populate
+            try {
+                await this.sdk.waitForCondition(s => {
+                    return s.bank?.items && s.bank.items.length > 0;
+                }, 3000);
+            } catch { /* bank might be empty */ }
             return { success: true, message: `Bank opened (interfaceId: ${finalState.interface.interfaceId})` };
         }
 
@@ -1194,6 +1287,27 @@ export class BotActions {
         } catch {
             return { success: false, message: `Timeout waiting for item to be withdrawn`, reason: 'timeout' };
         }
+    }
+
+    /** Withdraw an item from the bank by name. Finds the slot automatically from bank items. */
+    async withdrawItemByName(target: string | RegExp, amount: number = 1): Promise<BankWithdrawResult> {
+        const state = this.sdk.getState();
+        if (!state?.interface?.isOpen) {
+            return { success: false, message: 'Bank is not open', reason: 'bank_not_open' };
+        }
+
+        const bankItems = state.bank?.items ?? [];
+        if (bankItems.length === 0) {
+            return { success: false, message: 'No bank items visible — bank may not have loaded', reason: 'no_items' };
+        }
+
+        const pattern = typeof target === 'string' ? new RegExp(target, 'i') : target;
+        const match = bankItems.find((i: any) => pattern.test(i.name));
+        if (!match) {
+            return { success: false, message: `Item matching ${pattern} not found in bank`, reason: 'item_not_found' };
+        }
+
+        return this.withdrawItem(match.slot, amount);
     }
 
     // ============ Porcelain: Equipment & Combat ============

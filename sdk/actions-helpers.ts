@@ -35,7 +35,9 @@ export class ActionHelpers {
     async withDoorRetry<T extends { success: boolean }>(
         action: () => Promise<T>,
         shouldRetry: (result: T) => boolean,
-        maxRetries: number = 2
+        maxRetries: number = 2,
+        destX?: number,
+        destZ?: number
     ): Promise<T> {
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
             const result = await action();
@@ -45,9 +47,9 @@ export class ActionHelpers {
                 return result;
             }
 
-            // Try opening a door before retrying
+            // Try opening a door before retrying (uses collision data if dest provided)
             if (attempt < maxRetries) {
-                const doorOpened = await this.tryOpenBlockingDoor();
+                const doorOpened = await this.tryOpenBlockingDoor(destX, destZ);
                 if (doorOpened) {
                     await this.sdk.waitForTicks(1);
                     continue;
@@ -66,80 +68,111 @@ export class ActionHelpers {
 
     /**
      * Try to find and open a nearby blocking door/gate/fence.
-     * Walks to the door using raw sendWalk (not walkTo) to avoid recursion.
+     * Uses spatial reasoning (collision data) when a destination is known,
+     * falls back to nearest door-like object otherwise.
+     * @param destX - Optional destination X to find doors blocking path to
+     * @param destZ - Optional destination Z to find doors blocking path to
      * @param maxDistance - Maximum distance to search for openable objects (default 15 tiles)
      * @returns true if something was successfully opened
      */
-    async tryOpenBlockingDoor(maxDistance: number = 15): Promise<boolean> {
-        // Look for any loc with an "Open" option - covers doors, gates, fences, pens, etc.
-        const openables = this.sdk.getNearbyLocs()
-            .filter(l => l.optionsWithIndex.some(o => /^open$/i.test(o.text)))
-            .filter(l => l.distance <= maxDistance)
-            .sort((a, b) => a.distance - b.distance);
+    async tryOpenBlockingDoor(destX?: number, destZ?: number, maxDistance: number = 15): Promise<boolean> {
+        let prioritized: NearbyLoc[];
 
-        if (openables.length === 0) {
-            return false;
+        // If we have a destination, use spatial reasoning to find the RIGHT door
+        if (destX !== undefined && destZ !== undefined) {
+            const blocking = this.sdk.findBlockingDoors(destX, destZ);
+            if (blocking.length > 0) {
+                prioritized = blocking.slice(0, 3);
+            } else {
+                // findBlockingDoors returned empty — either path is clear or no doors in corridor.
+                // Fall back to nearest door-like objects.
+                prioritized = this.sdk.getNearbyLocs()
+                    .filter(l => /door|gate|fence/i.test(l.name))
+                    .filter(l => l.optionsWithIndex.some(o => /^open$/i.test(o.text)))
+                    .filter(l => l.distance <= maxDistance)
+                    .sort((a, b) => a.distance - b.distance)
+                    .slice(0, 3);
+            }
+        } else {
+            // No destination — legacy behavior: nearest door-like objects
+            const allOpenables = this.sdk.getNearbyLocs()
+                .filter(l => l.optionsWithIndex.some(o => /^open$/i.test(o.text)))
+                .filter(l => l.distance <= maxDistance)
+                .sort((a, b) => a.distance - b.distance);
+
+            if (allOpenables.length === 0) return false;
+
+            const doorLike = allOpenables.filter(l => /door|gate|fence|trapdoor|ladder/i.test(l.name));
+            prioritized = (doorLike.length > 0 ? doorLike : allOpenables).slice(0, 3);
         }
 
-        const door = openables[0]!;
-        const doorX = door.x;
-        const doorZ = door.z;
-        const doorId = door.id;
+        if (prioritized.length === 0) return false;
 
-        const openOpt = door.optionsWithIndex.find(o => /^open$/i.test(o.text));
-        if (!openOpt) {
-            return true; // Already open (has Close option instead)
-        }
+        for (const door of prioritized) {
+            const doorX = door.x;
+            const doorZ = door.z;
+            const doorId = door.id;
 
-        // Send the interact command directly - the game client handles walk-to-interact
-        // via MOVE_OPCLICK. Don't try to pathfind to the door manually since the door
-        // itself is often what's blocking the path.
-        const startTick = this.sdk.getState()?.tick || 0;
-        await this.sdk.sendInteractLoc(door.x, door.z, door.id, openOpt.opIndex);
+            const openOpt = door.optionsWithIndex.find(o => /^open$/i.test(o.text));
+            if (!openOpt) {
+                return true; // Already open (has Close option instead)
+            }
 
-        // Wait for door to open (with longer timeout to allow for walking)
-        try {
-            await this.sdk.waitForCondition(state => {
-                // Check for "can't reach" messages - means we truly can't get there
-                for (const msg of state.gameMessages) {
+            // Send the interact command directly - the game client handles walk-to-interact
+            // via MOVE_OPCLICK. Don't try to pathfind to the door manually since the door
+            // itself is often what's blocking the path.
+            const startTick = this.sdk.getState()?.tick || 0;
+            await this.sdk.sendInteractLoc(door.x, door.z, door.id, openOpt.opIndex);
+
+            // Wait for door to open (with longer timeout to allow for walking)
+            try {
+                await this.sdk.waitForCondition(state => {
+                    // Check for "can't reach" messages - means we truly can't get there
+                    for (const msg of state.gameMessages) {
+                        if (msg.tick > startTick) {
+                            const text = msg.text.toLowerCase();
+                            if (text.includes("can't reach") || text.includes("cannot reach")) {
+                                return true; // Exit early on can't reach
+                            }
+                        }
+                    }
+
+                    const doorNow = state.nearbyLocs.find(l =>
+                        l.x === doorX && l.z === doorZ && l.id === doorId
+                    );
+                    if (!doorNow) return true; // Door gone = opened
+                    return !doorNow.optionsWithIndex.some(o => /^open$/i.test(o.text)); // No "Open" option = opened
+                }, 8000); // Longer timeout to allow walking + opening
+
+                // Check if we got a "can't reach" message
+                const finalState = this.sdk.getState();
+                let cantReach = false;
+                for (const msg of finalState?.gameMessages ?? []) {
                     if (msg.tick > startTick) {
                         const text = msg.text.toLowerCase();
                         if (text.includes("can't reach") || text.includes("cannot reach")) {
-                            return true; // Exit early on can't reach
+                            cantReach = true;
+                            break;
                         }
                     }
                 }
+                if (cantReach) {
+                    continue;
+                }
 
-                const doorNow = state.nearbyLocs.find(l =>
+                // Verify door actually opened
+                const doorAfter = finalState?.nearbyLocs.find(l =>
                     l.x === doorX && l.z === doorZ && l.id === doorId
                 );
-                if (!doorNow) return true; // Door gone = opened
-                return !doorNow.optionsWithIndex.some(o => /^open$/i.test(o.text)); // No "Open" option = opened
-            }, 8000); // Longer timeout to allow walking + opening
-
-            // Check if we got a "can't reach" message
-            const finalState = this.sdk.getState();
-            for (const msg of finalState?.gameMessages ?? []) {
-                if (msg.tick > startTick) {
-                    const text = msg.text.toLowerCase();
-                    if (text.includes("can't reach") || text.includes("cannot reach")) {
-                        return false;
-                    }
+                if (!doorAfter || !doorAfter.optionsWithIndex.some(o => /^open$/i.test(o.text))) {
+                    return true;
                 }
+            } catch {
+                // try next candidate
             }
-
-            // Verify door actually opened
-            const doorAfter = finalState?.nearbyLocs.find(l =>
-                l.x === doorX && l.z === doorZ && l.id === doorId
-            );
-            if (!doorAfter || !doorAfter.optionsWithIndex.some(o => /^open$/i.test(o.text))) {
-                return true;
-            }
-
-            return false;
-        } catch {
-            return false;
         }
+
+        return false;
     }
 
     /**

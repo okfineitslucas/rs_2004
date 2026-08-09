@@ -219,6 +219,10 @@ export class BotSDK {
     }
 
     private scheduleReconnect() {
+        // Guard: don't schedule if a reconnect timer is already pending (prevents storms
+        // when both onclose and catch paths try to schedule simultaneously)
+        if (this.reconnectTimer) return;
+
         if (this.reconnectAttempt >= this.config.reconnectMaxRetries) {
             console.log(`[BotSDK] Max reconnection attempts (${this.config.reconnectMaxRetries}) reached, giving up`);
             this.setConnectionState('disconnected');
@@ -242,6 +246,7 @@ export class BotSDK {
                 console.log(`[BotSDK] Reconnected successfully after ${this.reconnectAttempt} attempt(s)`);
             } catch (e) {
                 console.log(`[BotSDK] Reconnection attempt ${this.reconnectAttempt} failed`);
+                this.scheduleReconnect();
             }
         }, delay);
     }
@@ -605,7 +610,10 @@ export class BotSDK {
         const regex = typeof pattern === 'string'
             ? new RegExp(pattern, 'i')
             : pattern;
-        return this.state.nearbyNpcs.find(n => regex.test(n.name)) || null;
+        const matches = this.state.nearbyNpcs
+            .filter(n => regex.test(n.name))
+            .sort((a, b) => (a.distance ?? Number.MAX_SAFE_INTEGER) - (b.distance ?? Number.MAX_SAFE_INTEGER));
+        return matches[0] ?? null;
     }
 
     /** Get all nearby NPCs. */
@@ -627,7 +635,10 @@ export class BotSDK {
         const regex = typeof pattern === 'string'
             ? new RegExp(pattern, 'i')
             : pattern;
-        return this.state.nearbyLocs.find(l => regex.test(l.name)) || null;
+        const matches = this.state.nearbyLocs
+            .filter(l => regex.test(l.name))
+            .sort((a, b) => (a.distance ?? Number.MAX_SAFE_INTEGER) - (b.distance ?? Number.MAX_SAFE_INTEGER));
+        return matches[0] ?? null;
     }
 
     /** Get all nearby locations (trees, rocks, etc). */
@@ -764,6 +775,16 @@ export class BotSDK {
     /** Interact with an NPC by index and option. */
     async sendInteractNpc(npcIndex: number, option: number = 1): Promise<ActionResult> {
         return this.sendAction({ type: 'interactNpc', npcIndex, optionIndex: option, reason: 'SDK' });
+    }
+
+    /**
+     * Interact with a player by index (1=Trade, 2=Follow, 3=Attack, etc).
+     * WARNING: Not fully wired — the bot client executor does not implement this action type.
+     * The action will be sent but the server gateway will reject it. Use drop trading
+     * (sendDropItem + sendPickup) for item transfers between bots instead.
+     */
+    async sendInteractPlayer(playerIndex: number, option: number = 1): Promise<ActionResult> {
+        return this.sendAction({ type: 'interactPlayer', playerIndex, optionIndex: option, reason: 'SDK' });
     }
 
     /** Talk to an NPC by index. */
@@ -992,6 +1013,123 @@ export class BotSDK {
         maxWaypoints: number = 500
     ): Promise<{ success: boolean; waypoints: Array<{ x: number; z: number; level: number }>; reachedDestination?: boolean; error?: string }> {
         return this.findPath(destX, destZ, maxWaypoints);
+    }
+
+    // ============ Spatial Reasoning ============
+
+    /** Can the player walk in a straight line to (destX, destZ)? Returns false if any wall/obstacle blocks the path. */
+    hasLineOfWalk(destX: number, destZ: number): boolean {
+        const state = this.getState();
+        if (!state?.player) return false;
+        return pathfinding.hasLineOfWalk(state.player.level, state.player.worldX, state.player.worldZ, destX, destZ);
+    }
+
+    /** Can the player see (destX, destZ)? Line of sight ignores walk-only blockers. */
+    hasLineOfSight(destX: number, destZ: number): boolean {
+        const state = this.getState();
+        if (!state?.player) return false;
+        return pathfinding.hasLineOfSight(state.player.level, state.player.worldX, state.player.worldZ, destX, destZ);
+    }
+
+    /** Can the player take one step in a direction? offsetX/offsetZ should be -1, 0, or 1. */
+    canTravel(offsetX: number, offsetZ: number): boolean {
+        const state = this.getState();
+        if (!state?.player) return false;
+        return pathfinding.canTravel(state.player.level, state.player.worldX, state.player.worldZ, offsetX, offsetZ);
+    }
+
+    /** Check if a tile has specific collision flags. Use CollisionFlag enum for masks. */
+    isFlagged(x: number, z: number, mask: number): boolean {
+        const state = this.getState();
+        if (!state?.player) return false;
+        return pathfinding.isFlagged(x, z, state.player.level, mask);
+    }
+
+    /**
+     * Find closed doors/gates that are likely blocking the path to (destX, destZ).
+     * Returns empty array if path is already clear. Sorted by distance (closest first).
+     */
+    findBlockingDoors(destX: number, destZ: number): NearbyLoc[] {
+        const state = this.getState();
+        if (!state?.player) return [];
+
+        const { worldX: px, worldZ: pz, level } = state.player;
+
+        // If we can already walk there, nothing is blocking
+        if (pathfinding.hasLineOfWalk(level, px, pz, destX, destZ)) {
+            return [];
+        }
+
+        // Find closed doors/gates roughly between us and destination
+        const minX = Math.min(px, destX) - 2;
+        const maxX = Math.max(px, destX) + 2;
+        const minZ = Math.min(pz, destZ) - 2;
+        const maxZ = Math.max(pz, destZ) + 2;
+
+        return state.nearbyLocs
+            .filter(loc => {
+                if (!/door|gate|fence/i.test(loc.name)) return false;
+                const hasOpen = loc.options?.some((o: string) => /^open$/i.test(o));
+                if (!hasOpen) return false;
+                return loc.x >= minX && loc.x <= maxX && loc.z >= minZ && loc.z <= maxZ;
+            })
+            .sort((a, b) => (a.distance ?? 999) - (b.distance ?? 999));
+    }
+
+    // ============ Player Vitals ============
+
+    /** Current hitpoints (affected by damage). Returns 0 if no state. */
+    getCurrentHp(): number {
+        const state = this.getState();
+        return state?.skills?.[3]?.level ?? 0;
+    }
+
+    /** Max hitpoints (base level). Returns 0 if no state. */
+    getMaxHp(): number {
+        const state = this.getState();
+        return state?.skills?.[3]?.baseLevel ?? 0;
+    }
+
+    /** Current prayer points (drained by prayers). Returns 0 if no state. */
+    getPrayerPoints(): number {
+        const state = this.getState();
+        return state?.skills?.[5]?.level ?? 0;
+    }
+
+    /** Max prayer points (base level). Returns 0 if no state. */
+    getMaxPrayerPoints(): number {
+        const state = this.getState();
+        return state?.skills?.[5]?.baseLevel ?? 0;
+    }
+
+    /** HP as a percentage 0-100. */
+    getHpPercent(): number {
+        const max = this.getMaxHp();
+        if (max === 0) return 0;
+        return Math.round((this.getCurrentHp() / max) * 100);
+    }
+
+    /** Is the player currently in combat? */
+    isInCombat(): boolean {
+        const state = this.getState();
+        return state?.player?.combat?.inCombat ?? false;
+    }
+
+    /** Current animation ID (-1 = idle). Useful for detecting if player is busy (chopping, fishing, etc). */
+    getAnimId(): number {
+        const state = this.getState();
+        return state?.player?.animId ?? -1;
+    }
+
+    /** Is the player idle (no animation playing)? */
+    isIdle(): boolean {
+        return this.getAnimId() === -1;
+    }
+
+    /** Get recent combat events (damage taken/dealt, kills). Bounded to last ~50 ticks. */
+    getCombatEvents(): Array<{ tick: number; type: string; damage: number; sourceType: string; targetType: string }> {
+        const state = this.getState();
+        return state?.combatEvents ?? [];
     }
 
     // ============ Plumbing: State Waiting ============

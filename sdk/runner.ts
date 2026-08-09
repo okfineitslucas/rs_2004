@@ -87,7 +87,7 @@ function loadEnvFile(envPath: string): void {
         if (eqIndex > 0) {
             const key = trimmed.slice(0, eqIndex).trim();
             const value = trimmed.slice(eqIndex + 1).trim();
-            process.env[key] = value;
+            if (!(key in process.env)) process.env[key] = value;
         }
     }
 }
@@ -222,6 +222,9 @@ export async function runScript(
         onDisconnect = 'error',
         reconnectTimeout = 60000
     } = options;
+
+    // --quiet CLI flag: suppress Result and World State dumps (for lean monitoring)
+    const quiet = process.argv.includes('--quiet');
 
     const startTime = Date.now();
     const logs: LogEntry[] = [];
@@ -396,13 +399,13 @@ export async function runScript(
     const duration = Date.now() - startTime;
 
     // Print result if any
-    if (result !== undefined && !error) {
+    if (!quiet && result !== undefined && !error) {
         console.log('');
         console.log('── Result ──');
         console.log(typeof result === 'object' ? JSON.stringify(result, null, 2) : String(result));
     }
 
-    // Print error if any
+    // Print error if any (always show errors, even in quiet mode)
     if (error) {
         console.log('');
         console.log('── Error ──');
@@ -413,7 +416,7 @@ export async function runScript(
     }
 
     // Print state if requested
-    if (printState && finalState) {
+    if (!quiet && printState && finalState) {
         console.log('');
         console.log('── World State ──');
         console.log(formatWorldState(finalState, sdk.getStateAge()));
