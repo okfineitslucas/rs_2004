@@ -342,6 +342,28 @@ Start small and build up!
 Everything above is upstream's guide and is kept as close to upstream as
 possible so merges stay cheap. Everything below is ours.
 
+## What this project is actually optimizing
+
+The game is the benchmark, not the goal. What is actually being built here is a
+**compression scheme for agent attention**: every artifact should make the next
+session reach correct action with fewer tokens than the last one.
+
+Read the repo through that lens and it explains itself. `learnings/` is cached
+reasoning. `game-data/locations.ts` is cached *verified* world fact.
+`ENCLOSURES` is not a list of coordinates, it is a model of a recurring failure
+(getting fenced in) so it never has to be re-diagnosed. `playbook/` is recurring
+multi-step behaviour collapsed into one call. A lab log is cached *intent*, so
+the next session doesn't re-plan from zero.
+
+Two consequences worth holding onto:
+
+- **Bloat is measured in tokens, not megabytes.** A 30MB asset costs nothing.
+  Three thousand lines of lab log that nobody greps costs every session forever.
+  When something stops earning its context, delete it or archive it.
+- **The win condition for any piece of work is "the next agent does this in one
+  call instead of twenty."** If you solve something twice by hand, you have found
+  a play. Write it.
+
 ## Where knowledge lives
 
 **Nothing load-bearing lives outside this repo.** That rule exists because the

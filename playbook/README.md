@@ -8,6 +8,11 @@ turns it into behaviour.
 low token cost throughout. The agent should reach for an existing play instead
 of re-deriving the world from scratch in an MCP burst.
 
+Each play is a piece of reasoning done once and then never again. That is the
+whole point — not code reuse for its own sake, but making the next session
+cheaper than the last. A play that still requires the agent to think hard about
+the world before calling it has not finished being written.
+
 > **Status: contract defined, implementations pending.** Nothing here is built
 > yet. The contract is written first, deliberately, so that plays are composable
 > from the first one rather than retrofitted. The reference to port first is
