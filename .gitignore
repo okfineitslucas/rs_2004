@@ -1,0 +1,29 @@
+# ---- dependencies ----
+node_modules/
+
+# ---- OS / editor noise ----
+.DS_Store
+*.swp
+.obsidian/
+
+# ---- runtime artifacts ----
+runs/
+screenshots/
+backups/
+*.log
+.Rhistory
+.chat_outbox.txt
+gateway/agent-state/
+
+# ---- build output ----
+webclient/out/
+engine/public/bot/
+engine/public/client/
+
+# ---- local secrets / machine config ----
+.env
+server.json
+
+# NOTE: bots/ is deliberately NOT ignored.
+# Bot state (bot.env, lab_log.md, bank.md) is this project's continuity —
+# it is what makes a session resumable. Upstream ignores bots/*/; we don't.
