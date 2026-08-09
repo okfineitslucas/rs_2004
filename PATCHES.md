@@ -37,7 +37,30 @@ coordinates at all. Until the generator emits spawn coordinates, this file stays
 *On merge:* if `wiki/` starts emitting coordinates, fold `locations.ts` into it
 and delete this entry.
 
-### 3. `archive/legacy-2026-02/`
+### 3. `playbook/`
+
+A directory upstream does not have, and the main reason this fork exists.
+Upstream provides the control surface (`bot.*`, `sdk.*`); the playbook is the
+composable layer above it — budgeted, resumable routines that return structured
+results so they can be chained into hours of autonomous play from one
+instruction. See `playbook/README.md` for the contract.
+
+Upstream deliberately removed its own `scripts/` directory and puts per-bot
+scripts in `bots/<name>/`. We keep both: `bots/<name>/` for character-specific
+one-offs, `playbook/` for anything reusable across characters.
+
+*On merge:* never conflicts. But if upstream introduces its own shared-routine
+layer, reconcile rather than maintaining two.
+
+### 4. `tsconfig.json` include/exclude
+
+Added `game-data/**/*.ts` and `playbook/**/*.ts` to `include` so our own live
+code is typechecked, and `archive` to `exclude` because pre-fork code does not
+compile against the current SDK.
+
+*On merge:* upstream edits this file occasionally. Keep our four additions.
+
+### 5. `archive/legacy-2026-02/`
 
 Read-only history from the pre-fork era: 15 agent sessions, Feb 6–21 2026. Not
 executable, not maintained, excluded from typecheck. Kept because the narrative

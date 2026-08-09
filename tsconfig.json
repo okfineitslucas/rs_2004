@@ -26,6 +26,9 @@
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  "include": ["*.ts", "server/gateway/**/*.ts", "sdk/**/*.ts"],
-  "exclude": ["server/engine", "server/webclient", "node_modules"]
+  // DIVERGENCE (see PATCHES.md): game-data/ and playbook/ are ours and are
+  // live code, so they get typechecked. archive/ is pre-fork history that does
+  // not compile against the current SDK and is excluded deliberately.
+  "include": ["*.ts", "server/gateway/**/*.ts", "sdk/**/*.ts", "game-data/**/*.ts", "playbook/**/*.ts"],
+  "exclude": ["server/engine", "server/webclient", "node_modules", "archive"]
 }

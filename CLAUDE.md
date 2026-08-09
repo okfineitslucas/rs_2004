@@ -334,3 +334,98 @@ wiki/
 - **The server discarded the op.** A refused op (mid-action, stunned, target gone or out of view, bad option) gets `UNSET_MAP_FLAG` and nothing else - no message, no error. A blocking modal is worse: the op is accepted and the trigger never runs. Check `state.opFeedback.opRejectedCount` around a send, and gate loops on an observed effect rather than on a timer.
 
 Start small and build up!
+
+---
+
+# This fork
+
+Everything above is upstream's guide and is kept as close to upstream as
+possible so merges stay cheap. Everything below is ours.
+
+## Where knowledge lives
+
+**Nothing load-bearing lives outside this repo.** That rule exists because the
+previous incarnation of this project broke it: its guide said *"your system
+prompt (MEMORY.md) has everything you need — do not read docs"*, and `MEMORY.md`
+was never in the repo. Fifteen sessions of knowledge were written into a file the
+next session couldn't open. Don't rebuild that.
+
+There are exactly two places knowledge goes:
+
+| Where | What | Lifetime |
+|---|---|---|
+| `learnings/<topic>.md` | Durable, transferable technique — how a skill works, what a shop charges, why an action silently fails | Permanent, shared with upstream |
+| `bots/<name>/lab_log.md` | What *this character* did, decided, and is planning next | Permanent, per-character |
+
+If a discovery would help any bot, it belongs in `learnings/`. If it only makes
+sense for one character, it belongs in that character's lab log. If it fits
+neither, it probably isn't worth writing down.
+
+Write to them **as you go**, not at session end — a session that ends
+unexpectedly should still have left the knowledge behind.
+
+## Bot state is committed
+
+Unlike upstream, `bots/*/` is tracked in git (see `PATCHES.md`). `bot.env`,
+`lab_log.md` and `bank.md` are the continuity that lets a character be picked up
+months later by a different model. Commit bot state when it changes materially —
+a level milestone, a quest completion, a new plan — not on every tick.
+
+## Staying current with upstream
+
+Upstream is active and moves fast; this fork was six months stale once and it
+cost real work. Check before starting anything substantial:
+
+```bash
+git fetch upstream
+git log --oneline HEAD..upstream/main     # what's new
+git merge upstream/main                    # then walk PATCHES.md
+```
+
+`PATCHES.md` lists every deliberate divergence. Walk it after every merge — an
+undocumented divergence is one that silently reverts.
+
+## The playbook — reach for it before writing a loop
+
+`playbook/` is the composable action layer and the main reason this fork exists.
+Upstream gives us the control surface; the playbook turns it into behaviour.
+
+Before writing a loop by hand, check whether a play already does it. Plays are
+budgeted, safe to re-run, and return a structured `PlayResult` with a `reason`,
+so they chain — the point is that a handful of lines buys hours of correct
+autonomous play at almost no token cost.
+
+```typescript
+const trip = await travel.to('draynor');
+if (!trip.ok) return trip;
+await ensure.food(10);
+return combat.grind({ npc: /dark wizard/i, until: { level: ['Magic', 70] } });
+```
+
+Once you've done something twice, it becomes a play. See `playbook/README.md`
+for the contract every play follows — especially the rule that a play never
+reports success when nothing happened.
+
+## Local additions
+
+- `playbook/` — composable plays and campaigns. Start here.
+- `game-data/locations.ts` — verified coordinates (banks, shops, training,
+  fishing, mining) and the `ENCLOSURES` model: bounds, gate coordinates and
+  inside/outside anchors for fenced areas. Use it instead of hardcoding coords.
+  Upstream's generated `wiki/` is the better source for items, NPCs, shops and
+  quests, but its `## Locations` sections are often empty.
+- `archive/legacy-2026-02/` — read-only history from the pre-fork era. Worth
+  reading, worth mining for route data. **Does not compile against the current
+  SDK; don't run it.** See its README.
+
+## House rules
+
+- **Don't paper over a failure.** Upstream's SDK now surfaces both silent failure
+  modes (`reachable`, `state.opFeedback.opRejectedCount`). Use them. Never wrap a
+  call in `.catch(() => {})`, and never ignore a returned result — if an action
+  can fail, the loop must notice.
+- **A long run needs a progress surface.** If a script runs more than a minute,
+  it prints periodic progress with real numbers. Silent grinding is unreviewable.
+- **Prefer a script over a burst once you've done a thing twice.** MCP bursts are
+  for exploring novel content; a proven loop belongs in a file that can be
+  re-run, diffed, and fixed.
