@@ -12,9 +12,11 @@ server.json
 backups/
 .obsidian/
 
-# Bot folders (except template)
-bots/*/
-!bots/_template/
+# DIVERGENCE FROM UPSTREAM (see PATCHES.md):
+# Upstream ignores bots/*/ because it is a public repo and bot.env holds
+# credentials. This repo is private and deliberately tracks bot state —
+# bot.env, lab_log.md, bank.md ARE the continuity that makes a session
+# resumable months later. Do not re-add `bots/*/` on an upstream merge.
 
 # Daemon type checker temp file
 sdk/__exec_check.ts
